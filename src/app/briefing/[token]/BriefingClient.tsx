@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { canEditBriefing, type BriefingStatus } from "@/lib/briefings/types";
 
 type BriefingForm = {
@@ -99,7 +99,13 @@ const options = {
   paymentPreferences: ["PIX", "Cartão de crédito", "Boleto", "Transferência bancária", "A definir"],
 };
 
-export function BriefingClient({ token }: { token: string }) {
+type BriefingClientProps = { token: string } | {
+  adminBriefingId: string;
+  onSaved: (briefing: PublicBriefing) => void;
+};
+
+export function BriefingClient(props: BriefingClientProps) {
+  const isAdmin = "adminBriefingId" in props;
   const [form, setForm] = useState<BriefingForm>(emptyForm);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [reference, setReference] = useState("");
@@ -113,7 +119,7 @@ export function BriefingClient({ token }: { token: string }) {
 
   const locked = !canEditBriefing(status);
   const alreadySubmitted = status === "SUBMITTED" || status === "IN_REVIEW";
-  const endpoint = useMemo(() => `/api/briefings/${token}`, [token]);
+  const endpoint = isAdmin ? `/api/admin/briefings/${props.adminBriefingId}` : `/api/briefings/${props.token}`;
 
   const load = useCallback(async () => {
     setIsLoading(true);
@@ -168,6 +174,7 @@ export function BriefingClient({ token }: { token: string }) {
       const saved = data.briefing as PublicBriefing;
       setUpdatedAt(saved.updated_at);
       setForm(mapBriefingToForm(saved));
+      if (isAdmin) props.onSaved(saved);
       if (showSuccess) setMessage(alreadySubmitted
         ? "Alterações salvas. A FIRMANT já pode ver a versão atualizada."
         : "Rascunho salvo com segurança.");
@@ -240,18 +247,13 @@ export function BriefingClient({ token }: { token: string }) {
     setMessage("Imagem excluída.");
   }
 
-  if (isLoading) {
-    return <section className="workflow-public-page"><div className="workflow-public-shell"><p>Carregando briefing seguro...</p></div></section>;
-  }
-
-  return (
-    <section className="workflow-public-page">
-      <div className="workflow-public-shell">
-        <header className="workflow-public-header">
+  const content = isLoading ? <p role="status">Carregando briefing...</p> : (
+    <>
+        {isAdmin ? <h2>Editar briefing {reference}</h2> : <header className="workflow-public-header">
           <span>Solicitação exclusiva · {reference}</span>
           <h1>{alreadySubmitted || locked ? "Briefing do projeto" : "Conte-nos o que sua marca precisa."}</h1>
           <p>Este briefing reúne as informações necessárias para a FIRMANT analisar o projeto e preparar uma proposta comercial precisa.</p>
-        </header>
+        </header>}
 
         {error && <div role="alert" className="workflow-alert workflow-alert-error">{error}</div>}
         {message && <div role="status" className="workflow-alert workflow-alert-success">{message}</div>}
@@ -260,21 +262,21 @@ export function BriefingClient({ token }: { token: string }) {
           <form className="workflow-form" onSubmit={(event) => {
             event.preventDefault();
             if (locked || isSaving || isUploading) return;
-            if (alreadySubmitted) void saveDraft();
+            if (isAdmin || alreadySubmitted) void saveDraft();
             else void submitBriefing();
           }}>
-            {(alreadySubmitted || locked) && (
+            {!isAdmin && (alreadySubmitted || locked) && (
               <div className="workflow-success-panel">
                 <strong>{locked ? "Briefing para consulta" : "Briefing enviado para análise"}</strong>
                 <p>{locked ? "Confira abaixo os dados registrados." : "Confira os dados abaixo. Você pode editar e salvar as alterações pelo mesmo link."}</p>
               </div>
             )}
             <fieldset className="workflow-form workflow-briefing-fields" disabled={locked || isSaving}>
-            <FormSection title="1. Cliente e contato" description="Para preparar a proposta, precisamos apenas do seu nome, e-mail e WhatsApp. Documentos e endereço serão solicitados na etapa de contratação, após a aprovação.">
+            <FormSection title="1. Cliente e contato" description={isAdmin ? "Preencha os dados de contato da solicitação." : "Para preparar a proposta, precisamos apenas do seu nome, e-mail e WhatsApp. Documentos e endereço serão solicitados na etapa de contratação, após a aprovação."}>
               <div className="workflow-field-grid">
-                <TextField required label="Nome" value={form.responsibleName} onChange={(value) => update("responsibleName", value)} />
-                <TextField required type="email" label="E-mail" value={form.email} onChange={(value) => update("email", value)} />
-                <TextField required type="tel" label="WhatsApp com código do país" placeholder="Ex.: +44 7700 900123 ou +55 11 99999-9999" value={form.whatsapp} onChange={(value) => update("whatsapp", value)} />
+                <TextField required={!isAdmin} label="Nome" value={form.responsibleName} onChange={(value) => update("responsibleName", value)} />
+                <TextField required={!isAdmin} type="email" label="E-mail" value={form.email} onChange={(value) => update("email", value)} />
+                <TextField required={!isAdmin} type="tel" label="WhatsApp com código do país" placeholder="Ex.: +44 7700 900123 ou +55 11 99999-9999" value={form.whatsapp} onChange={(value) => update("whatsapp", value)} />
                 <TextField label="Empresa / marca (opcional)" value={form.tradeName} onChange={(value) => update("tradeName", value)} />
                 <TextField label="Instagram (opcional)" value={form.instagram} onChange={(value) => update("instagram", value)} />
                 <TextField label="Site (opcional)" value={form.site} onChange={(value) => update("site", value)} />
@@ -289,14 +291,14 @@ export function BriefingClient({ token }: { token: string }) {
 
             <FormSection title="2. Projeto" description="Explique a necessidade com o máximo de contexto possível.">
               <div className="workflow-field-grid">
-                <TextField required label="Nome do projeto" value={form.projectName} onChange={(value) => update("projectName", value)} />
+                <TextField required={!isAdmin} label="Nome do projeto" value={form.projectName} onChange={(value) => update("projectName", value)} />
                 <TextField label="Marca envolvida" value={form.brandName} onChange={(value) => update("brandName", value)} />
                 <TextField label="Tipo principal da solicitação" value={form.requestType} onChange={(value) => update("requestType", value)} />
                 <TextField type="number" min={1} label="Quantidade estimada de peças" value={String(form.quantity)} onChange={(value) => update("quantity", Math.max(1, Number(value) || 1))} />
                 <TextField label="Duração prevista" placeholder="Ex.: 30 segundos" value={form.duration} onChange={(value) => update("duration", value)} />
                 <TextField type="date" label="Prazo desejado" value={form.deadlineRequested} onChange={(value) => update("deadlineRequested", value)} />
               </div>
-              <TextAreaField required label="Descrição da necessidade e objetivo" value={form.scopeDescription} onChange={(value) => update("scopeDescription", value)} />
+              <TextAreaField required={!isAdmin} label="Descrição da necessidade e objetivo" value={form.scopeDescription} onChange={(value) => update("scopeDescription", value)} />
               <OptionGroup title="Tipos de conteúdo" values={options.contentTypes} selected={form.contentTypes} onToggle={(value) => toggle("contentTypes", value)} />
               <OptionGroup title="Formatos" values={options.formats} selected={form.formats} onToggle={(value) => toggle("formats", value)} />
               <OptionGroup title="Plataformas" values={options.platforms} selected={form.platforms} onToggle={(value) => toggle("platforms", value)} />
@@ -309,7 +311,7 @@ export function BriefingClient({ token }: { token: string }) {
               <TextAreaField label="Observações adicionais" value={form.additionalNotes} onChange={(value) => update("additionalNotes", value)} />
             </FormSection>
 
-            <FormSection title="4. Referências visuais" description="Até 10 imagens JPG ou PNG, com no máximo 10 MB cada. Exclusão automática em sete dias.">
+            {!isAdmin && <FormSection title="4. Referências visuais" description="Até 10 imagens JPG ou PNG, com no máximo 10 MB cada. Exclusão automática em sete dias.">
               {!locked && <label className="workflow-upload">
                 <input type="file" accept="image/jpeg,image/png" multiple disabled={isUploading || attachments.length >= 10} onChange={(event) => { void uploadImages(event.target.files); event.currentTarget.value = ""; }} />
                 <strong>{isUploading ? "Enviando imagens..." : "Selecionar imagens"}</strong>
@@ -325,25 +327,27 @@ export function BriefingClient({ token }: { token: string }) {
                   </article>
                 ))}
               </div>
-            </FormSection>
+            </FormSection>}
 
-            <label className="workflow-consent">
+            {!isAdmin && <label className="workflow-consent">
               <input type="checkbox" required checked={form.privacyConsent} onChange={(event) => update("privacyConsent", event.target.checked)} />
               <span>Autorizo o tratamento destes dados e arquivos pela FIRMANT exclusivamente para análise, elaboração da proposta e comunicação sobre este projeto.</span>
-            </label>
+            </label>}
 
             {!locked && <div className="workflow-form-actions">
-              {!alreadySubmitted && <button type="button" disabled={isSaving || isUploading} onClick={() => void saveDraft()}>Salvar rascunho</button>}
+              {!isAdmin && !alreadySubmitted && <button type="button" disabled={isSaving || isUploading} onClick={() => void saveDraft()}>Salvar rascunho</button>}
               <button className="workflow-primary-action" type="submit" disabled={isSaving || isUploading}>
-                {isSaving ? "Salvando..." : alreadySubmitted ? "Salvar alterações" : "Enviar briefing para análise"}
+                {isSaving ? "Salvando..." : isAdmin || alreadySubmitted ? "Salvar alterações" : "Enviar briefing para análise"}
               </button>
             </div>}
             </fieldset>
           </form>
         )}
-      </div>
-    </section>
+    </>
   );
+  return isAdmin
+    ? <section className="workflow-form">{content}</section>
+    : <section className="workflow-public-page"><div className="workflow-public-shell">{content}</div></section>;
 }
 
 function FormSection({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {

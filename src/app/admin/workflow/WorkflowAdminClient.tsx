@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { canEditBriefing, type BriefingStatus } from "@/lib/briefings/types";
+import { BriefingClient } from "@/app/briefing/[token]/BriefingClient";
 
 type AdminMode = "briefings" | "briefing";
 
@@ -42,7 +43,8 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
   const [status, setStatus] = useState("");
   const [leadName, setLeadName] = useState("");
   const [leadEmail, setLeadEmail] = useState("");
-  const [generatedUrl, setGeneratedUrl] = useState("");
+  const [createdLink, setCreatedLink] = useState<{ id: string; url: string } | null>(null);
+  const [editing, setEditing] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [error, setError] = useState("");
@@ -129,11 +131,16 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? "Falha ao criar link.");
-      setGeneratedUrl(data.publicUrl);
+      const created = data.briefing as BriefingRow;
+      setCreatedLink({ id: created.id, url: data.publicUrl });
       setLeadName("");
       setLeadEmail("");
-      setMessage("Link exclusivo criado.");
-      await loadData();
+      setBriefing(created);
+      setAttachments([]);
+      setSelectedBriefingId(created.id);
+      setEditing(true);
+      setMessage("Solicitação criada. Você já pode preencher o briefing.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Falha ao criar link.");
     } finally {
@@ -164,9 +171,12 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
   }
 
   function closeBriefing() {
+    setEditing(false);
+    setCreatedLink(null);
     setSelectedBriefingId(null);
     setBriefing(null);
     setAttachments([]);
+    void loadData();
   }
 
   async function copyUrl(url: string) {
@@ -223,21 +233,31 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
         {error && <div className="commercial-admin-alert commercial-admin-alert-error">{error}</div>}
         {message && <div className="commercial-admin-alert commercial-admin-alert-success">{message}</div>}
 
-        {mode === "briefings" && selectedBriefingId ? (
+        {mode === "briefing" || selectedBriefingId ? (
           <>
             <div className="commercial-admin-actions commercial-admin-actions-block">
-              <button type="button" onClick={closeBriefing}>Voltar para solicitações</button>
+              {mode === "briefings" && <button type="button" onClick={closeBriefing}>Voltar para solicitações</button>}
+              {briefing && canEditBriefing(briefing.status) && (
+                <button type="button" onClick={() => setEditing(!editing)}>{editing ? "Voltar aos dados do briefing" : "Editar briefing"}</button>
+              )}
             </div>
-            <BriefingDetails key={briefing?.id} briefing={briefing} attachments={attachments} deleteAttachment={deleteAttachment} copyUrl={copyUrl} />
+            {editing && briefing ? (
+              <BriefingClient adminBriefingId={briefing.id} onSaved={(updated) => {
+                setBriefing((current) => current ? { ...current, ...updated } : current);
+                setEditing(false);
+                setMessage("Briefing atualizado. As alterações já aparecem no link da cliente.");
+              }} />
+            ) : (
+              <BriefingDetails key={briefing?.id} briefing={briefing} attachments={attachments} deleteAttachment={deleteAttachment} copyUrl={copyUrl} initialUrl={createdLink && createdLink.id === briefing?.id ? createdLink.url : ""} />
+            )}
           </>
-        ) : mode === "briefings" ? (
+        ) : (
           <>
             <section className="commercial-admin-card workflow-admin-create">
-              <div><h2>Novo link de briefing</h2><p>Crie um link exclusivo para enviar ao contato.</p></div>
+              <div><h2>Novo briefing</h2><p>Crie a solicitação para preencher os dados e compartilhar o link.</p></div>
               <input placeholder="Nome do contato (opcional)" value={leadName} onChange={(event) => setLeadName(event.target.value)} />
               <input type="email" placeholder="E-mail (opcional)" value={leadEmail} onChange={(event) => setLeadEmail(event.target.value)} />
-              <button type="button" disabled={isLoading} onClick={() => void createLink()}>Gerar link único</button>
-              {generatedUrl && <div className="workflow-generated-link"><input aria-label="Link do briefing" readOnly value={generatedUrl} /><button type="button" onClick={() => void copyUrl(generatedUrl)}>Copiar</button></div>}
+              <button type="button" disabled={isLoading} onClick={() => void createLink()}>Criar briefing</button>
             </section>
 
             <div className="commercial-admin-filters workflow-admin-filters">
@@ -247,8 +267,6 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
             </div>
             <BriefingTable rows={briefings} onOpen={openBriefing} isLoading={isLoading} />
           </>
-        ) : (
-          <BriefingDetails key={briefing?.id} briefing={briefing} attachments={attachments} deleteAttachment={deleteAttachment} copyUrl={copyUrl} />
         )}
       </div>
     </section>
@@ -267,11 +285,12 @@ function BriefingTable({ rows, onOpen, isLoading }: { rows: BriefingRow[]; onOpe
   );
 }
 
-function BriefingDetails({ briefing, attachments, deleteAttachment, copyUrl }: {
+function BriefingDetails({ briefing, attachments, deleteAttachment, copyUrl, initialUrl }: {
   briefing: BriefingRow | null;
   attachments: Attachment[];
   deleteAttachment: (id: string) => Promise<void>;
   copyUrl: (url: string) => Promise<void>;
+  initialUrl: string;
 }) {
   if (!briefing) return <section className="commercial-admin-card"><p>Entre no Admin para consultar esta solicitação.</p></section>;
   const entries = [
@@ -282,7 +301,7 @@ function BriefingDetails({ briefing, attachments, deleteAttachment, copyUrl }: {
   ];
   return (
     <div className="commercial-admin-detail-grid">
-      <BriefingShareLink briefing={briefing} copyUrl={copyUrl} />
+      <BriefingShareLink briefing={briefing} copyUrl={copyUrl} initialUrl={initialUrl} />
       <section className="commercial-admin-card">
         <h2>Dados do briefing</h2>
         <dl className="commercial-admin-definition">
@@ -315,8 +334,8 @@ function BriefingDetails({ briefing, attachments, deleteAttachment, copyUrl }: {
   );
 }
 
-function BriefingShareLink({ briefing, copyUrl }: { briefing: BriefingRow; copyUrl: (url: string) => Promise<void> }) {
-  const [url, setUrl] = useState("");
+function BriefingShareLink({ briefing, copyUrl, initialUrl }: { briefing: BriefingRow; copyUrl: (url: string) => Promise<void>; initialUrl: string }) {
+  const [url, setUrl] = useState(initialUrl);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 

@@ -99,3 +99,16 @@ test("converted and expired briefings reject edits", async () => {
     assert.equal(repo.writes.length, 0);
   }
 });
+
+test("admin can prepare an incomplete briefing after the customer link expires without accepting consent", async () => {
+  const record = { ...minimal, privacy_consent: 0, link_expires_at: "2000-01-01T00:00:00.000Z" };
+  const repo = repository(record);
+  await repo.saveBriefingDraft(record, {
+    projectName: "Projeto preparado pelo Admin", paymentConditions: "Entrada e saldo na entrega", privacyConsent: true,
+  }, "ADMIN");
+  const [sql, values] = repo.writes[0];
+  assert.match(sql, /\(\? = 1 OR link_expires_at > \?\)/);
+  assert.equal(values.at(-2), 1);
+  assert.equal(values[20], 0);
+  assert.ok(values.includes("Entrada e saldo na entrega"));
+});

@@ -176,18 +176,20 @@ export async function getPublicBriefing(token: string) {
 export async function saveBriefingDraft(
   briefing: BriefingRecord,
   input: BriefingDraftInput,
+  actor: "CLIENT" | "ADMIN" = "CLIENT",
 ) {
   const now = workflowNow();
-  assertBriefingEditable(briefing, now);
+  const isAdmin = actor === "ADMIN";
+  assertBriefingEditable(briefing, isAdmin ? null : now);
   const clientFields = {
     responsible_name: clean(input.responsibleName),
     email: cleanEmail(input.email),
     whatsapp: digits(input.whatsapp),
     project_name: clean(input.projectName),
     scope_description: clean(input.scopeDescription),
-    privacy_consent: input.privacyConsent ? 1 : 0,
+    privacy_consent: isAdmin ? briefing.privacy_consent : input.privacyConsent ? 1 : 0,
   };
-  if (briefing.status === "SUBMITTED" || briefing.status === "IN_REVIEW") {
+  if (!isAdmin && (briefing.status === "SUBMITTED" || briefing.status === "IN_REVIEW")) {
     validateSubmission(clientFields);
   }
   const updated = await workflowFirst<BriefingRecord>(
@@ -199,7 +201,7 @@ export async function saveBriefingDraft(
         scope_description = ?, deadline_requested = ?, budget_range = ?,
         payment_preferences_json = ?, payment_conditions = ?, additional_notes = ?, privacy_consent = ?,
         last_saved_at = ?, updated_at = ?
-      WHERE id = ? AND status = ? AND updated_at = ? AND link_expires_at > ?
+      WHERE id = ? AND status = ? AND updated_at = ? AND (? = 1 OR link_expires_at > ?)
       RETURNING *
     `,
     [
@@ -229,6 +231,7 @@ export async function saveBriefingDraft(
       briefing.id,
       briefing.status,
       input.updatedAt ?? briefing.updated_at,
+      isAdmin ? 1 : 0,
       now,
     ],
   );
@@ -378,8 +381,8 @@ export function toPublicAttachment(attachment: BriefingAttachmentRecord) {
   return safe;
 }
 
-function assertBriefingEditable(briefing: BriefingRecord, now: string) {
-  if (briefing.link_expires_at <= now) throw new Error("Este link de briefing expirou.");
+function assertBriefingEditable(briefing: BriefingRecord, now: string | null) {
+  if (now && briefing.link_expires_at <= now) throw new Error("Este link de briefing expirou.");
   if (!canEditBriefing(briefing.status)) throw new Error("Este briefing está disponível somente para consulta.");
 }
 

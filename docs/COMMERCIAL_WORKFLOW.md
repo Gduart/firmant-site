@@ -3,6 +3,7 @@
 ## Escopo implementado
 
 - Briefing por link exclusivo, salvamento em rascunho e envio final.
+- Briefing enxuto para Brasil e exterior: contato exige somente nome, e-mail e WhatsApp (com código internacional). Empresa/marca, Instagram e site são opcionais; documento e endereço não são solicitados nem exigidos para enviar o briefing. Informações antigas permanecem preservadas. Nome do projeto, descrição e consentimento continuam obrigatórios no envio; salvar rascunho aceita preenchimento parcial. Esta mudança não habilita meios de pagamento internacionais nem altera os requisitos posteriores de contratação/cobrança.
 - Até 10 anexos JPG/PNG de 10 MB, privados no R2, com exclusão manual.
 - Proposta comercial criada a partir do briefing, itens, etapas de pagamento, termos, versões imutáveis, PDF e envio por Gmail SMTP.
 - Aceite/recusa com versão, hash, nome, e-mail, data, IP e navegador.

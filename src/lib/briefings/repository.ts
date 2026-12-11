@@ -330,11 +330,7 @@ function toPublicAttachment(attachment: BriefingAttachmentRecord) {
 
 function validateSubmission(briefing: BriefingRecord) {
   if (!briefing.responsible_name || !briefing.email || !briefing.whatsapp) {
-    throw new Error("Preencha responsável, e-mail e WhatsApp.");
-  }
-  if (!briefing.tax_id || !briefing.address || !briefing.address_number
-    || !briefing.province || !briefing.postal_code || !briefing.city || !briefing.state) {
-    throw new Error("Preencha CPF/CNPJ e o endereço completo para a proposta e cobrança.");
+    throw new Error("Preencha nome, e-mail e WhatsApp.");
   }
   if (!briefing.project_name || !briefing.scope_description) {
     throw new Error("Preencha o nome do projeto e descreva a necessidade.");

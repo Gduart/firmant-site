@@ -274,27 +274,15 @@ export function BriefingClient({ token }: { token: string }) {
             <p>As informações foram registradas. A FIRMANT entrará em contato após a análise.</p>
           </div>
         ) : (
-          <form className="workflow-form" onSubmit={(event) => { event.preventDefault(); void saveDraft(); }}>
-            <FormSection title="1. Cliente e contato" description="Dados usados na proposta, comunicação e eventual cobrança.">
+          <form className="workflow-form" onSubmit={(event) => { event.preventDefault(); void submitBriefing(); }}>
+            <FormSection title="1. Cliente e contato" description="Para preparar a proposta, precisamos apenas do seu nome, e-mail e WhatsApp. Documentos e endereço serão solicitados na etapa de contratação, após a aprovação.">
               <div className="workflow-field-grid">
-                <SelectField label="Tipo de cliente" value={form.clientType} onChange={(value) => update("clientType", value as "PF" | "PJ")} options={[{ value: "PJ", label: "Pessoa jurídica" }, { value: "PF", label: "Pessoa física" }]} />
-                <TextField label={form.clientType === "PJ" ? "Razão social" : "Nome completo"} value={form.legalName} onChange={(value) => update("legalName", value)} />
-                <TextField label="Nome fantasia / marca" value={form.tradeName} onChange={(value) => update("tradeName", value)} />
-                <TextField required label={form.clientType === "PJ" ? "CNPJ" : "CPF"} value={form.taxId} onChange={(value) => update("taxId", value)} />
-                <TextField required label="Responsável" value={form.responsibleName} onChange={(value) => update("responsibleName", value)} />
-                <TextField label="Cargo" value={form.responsibleRole} onChange={(value) => update("responsibleRole", value)} />
+                <TextField required label="Nome" value={form.responsibleName} onChange={(value) => update("responsibleName", value)} />
                 <TextField required type="email" label="E-mail" value={form.email} onChange={(value) => update("email", value)} />
-                <TextField type="email" label="E-mail de faturamento" value={form.billingEmail} onChange={(value) => update("billingEmail", value)} />
-                <TextField required label="WhatsApp" value={form.whatsapp} onChange={(value) => update("whatsapp", value)} />
-                <TextField label="Instagram" value={form.instagram} onChange={(value) => update("instagram", value)} />
-                <TextField label="Site" value={form.site} onChange={(value) => update("site", value)} />
-                <TextField required label="CEP" value={form.postalCode} onChange={(value) => update("postalCode", value)} />
-                <TextField required label="Endereço" value={form.address} onChange={(value) => update("address", value)} />
-                <TextField required label="Número" value={form.addressNumber} onChange={(value) => update("addressNumber", value)} />
-                <TextField label="Complemento" value={form.addressComplement} onChange={(value) => update("addressComplement", value)} />
-                <TextField required label="Bairro" value={form.province} onChange={(value) => update("province", value)} />
-                <TextField required label="Cidade" value={form.city} onChange={(value) => update("city", value)} />
-                <TextField required label="UF" maxLength={2} value={form.state} onChange={(value) => update("state", value.toUpperCase())} />
+                <TextField required type="tel" label="WhatsApp com código do país" placeholder="Ex.: +44 7700 900123 ou +55 11 99999-9999" value={form.whatsapp} onChange={(value) => update("whatsapp", value)} />
+                <TextField label="Empresa / marca (opcional)" value={form.tradeName} onChange={(value) => update("tradeName", value)} />
+                <TextField label="Instagram (opcional)" value={form.instagram} onChange={(value) => update("instagram", value)} />
+                <TextField label="Site (opcional)" value={form.site} onChange={(value) => update("site", value)} />
               </div>
             </FormSection>
 
@@ -338,13 +326,13 @@ export function BriefingClient({ token }: { token: string }) {
             </FormSection>
 
             <label className="workflow-consent">
-              <input type="checkbox" checked={form.privacyConsent} onChange={(event) => update("privacyConsent", event.target.checked)} />
+              <input type="checkbox" required checked={form.privacyConsent} onChange={(event) => update("privacyConsent", event.target.checked)} />
               <span>Autorizo o tratamento destes dados e arquivos pela FIRMANT exclusivamente para análise, elaboração da proposta e comunicação sobre este projeto.</span>
             </label>
 
             <div className="workflow-form-actions">
-              <button type="submit" disabled={isSaving}>{isSaving ? "Salvando..." : "Salvar rascunho"}</button>
-              <button className="workflow-primary-action" type="button" disabled={isSaving} onClick={() => void submitBriefing()}>Enviar briefing para análise</button>
+              <button type="button" disabled={isSaving || isUploading} onClick={() => void saveDraft()}>{isSaving ? "Salvando..." : "Salvar rascunho"}</button>
+              <button className="workflow-primary-action" type="submit" disabled={isSaving || isUploading}>Enviar briefing para análise</button>
             </div>
           </form>
         )}
@@ -363,10 +351,6 @@ function TextField({ label, value, onChange, type = "text", required, placeholde
 
 function TextAreaField({ label, value, onChange, required }: { label: string; value: string; onChange: (value: string) => void; required?: boolean }) {
   return <label className="workflow-field workflow-field-wide"><span>{label}{required ? " *" : ""}</span><textarea value={value} required={required} onChange={(event) => onChange(event.target.value)} /></label>;
-}
-
-function SelectField({ label, value, onChange, options: selectOptions }: { label: string; value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }> }) {
-  return <label className="workflow-field"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}>{selectOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>;
 }
 
 function OptionGroup({ title, values, selected, onToggle }: { title: string; values: string[]; selected: string[]; onToggle: (value: string) => void }) {

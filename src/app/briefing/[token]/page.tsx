@@ -8,6 +8,7 @@ export const metadata: Metadata = {
   title: "Briefing de Projeto | FIRMANT",
   description: "Formulário seguro para detalhamento de uma solicitação comercial.",
   robots: { index: false, follow: false },
+  referrer: "no-referrer",
 };
 
 export default async function BriefingPage({ params }: PageProps) {

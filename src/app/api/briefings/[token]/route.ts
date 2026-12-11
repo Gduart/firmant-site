@@ -3,6 +3,7 @@ import {
   getPublicBriefing,
   saveBriefingDraft,
   submitBriefing,
+  toPublicBriefing,
 } from "@/lib/briefings/repository";
 import type { BriefingDraftInput } from "@/lib/briefings/types";
 import { assertSameOrigin, getRequestContext } from "@/lib/workflow/request-context";
@@ -10,7 +11,7 @@ import { recordAuditEvent } from "@/lib/workflow/audit";
 
 type RouteContext = { params: Promise<{ token: string }> };
 
-export async function GET(request: Request, context: RouteContext) {
+export async function GET(_request: Request, context: RouteContext) {
   const { token } = await context.params;
   const result = await getPublicBriefing(token);
   if (!result) {
@@ -41,12 +42,14 @@ export async function PATCH(request: Request, context: RouteContext) {
     await recordAuditEvent({
       entityType: "BRIEFING",
       entityId: briefing.id,
-      eventType: "BRIEFING_DRAFT_SAVED",
+      eventType: briefing.status === "SUBMITTED" || briefing.status === "IN_REVIEW"
+        ? "BRIEFING_UPDATED_BY_CLIENT"
+        : "BRIEFING_DRAFT_SAVED",
       actorType: "CLIENT",
-      actorId: updated?.email,
+      actorId: updated.email,
       ...requestContext,
     });
-    return Response.json({ briefing: updated });
+    return Response.json({ briefing: toPublicBriefing(updated) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return Response.json(
       { error: error instanceof Error ? error.message : "Falha ao salvar briefing." },
@@ -69,8 +72,11 @@ export async function POST(request: Request, context: RouteContext) {
     if (body?.action !== "submit") {
       return Response.json({ error: "Ação inválida." }, { status: 400 });
     }
+    if (body.updatedAt && body.updatedAt !== briefing.updated_at) {
+      return Response.json({ error: "O briefing mudou. Recarregue a página para continuar." }, { status: 409 });
+    }
     const updated = await submitBriefing(briefing);
-    return Response.json({ briefing: updated });
+    return Response.json({ briefing: toPublicBriefing(updated) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return Response.json(
       { error: error instanceof Error ? error.message : "Falha ao enviar briefing." },

@@ -4,6 +4,7 @@ import type {
   BriefingDraftInput,
   BriefingRecord,
 } from "@/lib/briefings/types";
+import { canEditBriefing } from "@/lib/briefings/types";
 import { recordAuditEvent } from "@/lib/workflow/audit";
 import {
   addDaysIso,
@@ -12,7 +13,7 @@ import {
   workflowNow,
   workflowRun,
 } from "@/lib/workflow/db";
-import { createOpaqueToken, hashOpaqueToken } from "@/lib/workflow/tokens";
+import { createOpaqueToken, decryptOpaqueToken, encryptOpaqueToken, hashOpaqueToken } from "@/lib/workflow/tokens";
 
 const MAX_BRIEFINGS = 300;
 
@@ -24,19 +25,16 @@ export async function createBriefingLink(input: {
   const id = crypto.randomUUID();
   const token = createOpaqueToken();
   const tokenHash = await hashOpaqueToken(token);
+  const tokenCiphertext = await encryptOpaqueToken(token);
   const now = workflowNow();
-  const configuredDays = Number(await getEnvValue("BRIEFING_LINK_TTL_DAYS"));
-  const ttlDays = Number.isFinite(configuredDays) && configuredDays > 0
-    ? Math.min(configuredDays, 90)
-    : 14;
   const referenceNumber = buildReferenceNumber("BRF");
 
   await workflowRun(
     `
       INSERT INTO briefing_requests (
         id, reference_number, access_token_hash, status, responsible_name,
-        email, link_expires_at, created_at, updated_at
-      ) VALUES (?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?)
+        email, link_expires_at, created_at, updated_at, share_token_ciphertext
+      ) VALUES (?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?)
     `,
     [
       id,
@@ -44,9 +42,10 @@ export async function createBriefingLink(input: {
       tokenHash,
       clean(input.responsibleName),
       cleanEmail(input.email),
-      addDaysIso(now, ttlDays),
+      await briefingLinkExpiresAt(now),
       now,
       now,
+      tokenCiphertext,
     ],
   );
   await recordAuditEvent({
@@ -61,6 +60,46 @@ export async function createBriefingLink(input: {
     briefing: await getBriefingById(id),
     token,
   };
+}
+
+async function briefingLinkExpiresAt(now: string) {
+  const days = Number(await getEnvValue("BRIEFING_LINK_TTL_DAYS"));
+  return addDaysIso(now, Number.isFinite(days) && days > 0 ? Math.min(days, 90) : 14);
+}
+
+export async function shareBriefingLink(briefing: BriefingRecord, actorId: string) {
+  const now = workflowNow();
+  const existing = briefing.share_token_ciphertext
+    ? await decryptOpaqueToken(briefing.share_token_ciphertext)
+    : null;
+  if (existing && briefing.link_expires_at > now) return existing;
+
+  // A legacy record only has the original hash. Keep that URL valid alongside the share URL.
+  const token = existing ?? createOpaqueToken();
+  const shareHash = existing ? briefing.share_token_hash : await hashOpaqueToken(token);
+  const updated = await workflowFirst<{ id: string }>(
+    `UPDATE briefing_requests
+     SET share_token_hash = ?, share_token_ciphertext = ?, link_expires_at = ?
+     WHERE id = ? AND share_token_ciphertext IS ? AND link_expires_at = ?
+     RETURNING id`,
+    [
+      shareHash,
+      await encryptOpaqueToken(token),
+      briefing.link_expires_at > now ? briefing.link_expires_at : await briefingLinkExpiresAt(now),
+      briefing.id,
+      briefing.share_token_ciphertext,
+      briefing.link_expires_at,
+    ],
+  );
+  if (!updated) throw new Error("O link foi alterado. Tente novamente.");
+  await recordAuditEvent({
+    entityType: "BRIEFING",
+    entityId: briefing.id,
+    eventType: "BRIEFING_LINK_SHARED",
+    actorType: "ADMIN",
+    actorId,
+  });
+  return token;
 }
 
 export async function listBriefings(params: { status?: string; q?: string }) {
@@ -118,8 +157,8 @@ export async function getBriefingByToken(token: string) {
   if (!token || token.length < 32) return null;
   const tokenHash = await hashOpaqueToken(token);
   return workflowFirst<BriefingRecord>(
-    "SELECT * FROM briefing_requests WHERE access_token_hash = ? LIMIT 1",
-    [tokenHash],
+    "SELECT * FROM briefing_requests WHERE access_token_hash = ? OR share_token_hash = ? LIMIT 1",
+    [tokenHash, tokenHash],
   );
 }
 
@@ -138,49 +177,39 @@ export async function saveBriefingDraft(
   briefing: BriefingRecord,
   input: BriefingDraftInput,
 ) {
-  if (briefing.status !== "DRAFT" && briefing.status !== "NEEDS_INFORMATION") {
-    throw new Error("Este briefing já foi enviado e não pode mais ser alterado.");
-  }
-
-  if (new Date(briefing.link_expires_at).getTime() < Date.now()) {
-    throw new Error("Este link de briefing expirou.");
-  }
-
   const now = workflowNow();
-  await workflowRun(
+  assertBriefingEditable(briefing, now);
+  const clientFields = {
+    responsible_name: clean(input.responsibleName),
+    email: cleanEmail(input.email),
+    whatsapp: digits(input.whatsapp),
+    project_name: clean(input.projectName),
+    scope_description: clean(input.scopeDescription),
+    privacy_consent: input.privacyConsent ? 1 : 0,
+  };
+  if (briefing.status === "SUBMITTED" || briefing.status === "IN_REVIEW") {
+    validateSubmission(clientFields);
+  }
+  const updated = await workflowFirst<BriefingRecord>(
     `
       UPDATE briefing_requests SET
-        client_type = ?, legal_name = ?, trade_name = ?, tax_id = ?,
-        responsible_name = ?, responsible_role = ?, email = ?, billing_email = ?,
-        whatsapp = ?, address = ?, address_number = ?, address_complement = ?,
-        province = ?, postal_code = ?, city = ?, state = ?, site = ?, instagram = ?,
+        trade_name = ?, responsible_name = ?, email = ?, whatsapp = ?, site = ?, instagram = ?,
         project_name = ?, brand_name = ?, request_type = ?, content_types_json = ?,
         formats_json = ?, platforms_json = ?, quantity = ?, duration = ?,
         scope_description = ?, deadline_requested = ?, budget_range = ?,
-        payment_preferences_json = ?, additional_notes = ?, privacy_consent = ?,
+        payment_preferences_json = ?, payment_conditions = ?, additional_notes = ?, privacy_consent = ?,
         last_saved_at = ?, updated_at = ?
-      WHERE id = ?
+      WHERE id = ? AND status = ? AND updated_at = ? AND link_expires_at > ?
+      RETURNING *
     `,
     [
-      input.clientType ?? null,
-      clean(input.legalName),
       clean(input.tradeName),
-      digits(input.taxId),
-      clean(input.responsibleName),
-      clean(input.responsibleRole),
-      cleanEmail(input.email),
-      cleanEmail(input.billingEmail),
-      digits(input.whatsapp),
-      clean(input.address),
-      clean(input.addressNumber),
-      clean(input.addressComplement),
-      clean(input.province),
-      digits(input.postalCode),
-      clean(input.city),
-      clean(input.state)?.slice(0, 2).toUpperCase() ?? null,
+      clientFields.responsible_name,
+      clientFields.email,
+      clientFields.whatsapp,
       clean(input.site),
       clean(input.instagram)?.replace(/^@/, "") ?? null,
-      clean(input.projectName),
+      clientFields.project_name,
       clean(input.brandName),
       clean(input.requestType),
       jsonStringArray(input.contentTypes),
@@ -188,40 +217,50 @@ export async function saveBriefingDraft(
       jsonStringArray(input.platforms),
       typeof input.quantity === "number" ? Math.max(1, Math.round(input.quantity)) : null,
       clean(input.duration),
-      clean(input.scopeDescription),
+      clientFields.scope_description,
       clean(input.deadlineRequested),
       clean(input.budgetRange),
       jsonStringArray(input.paymentPreferences),
+      clean(input.paymentConditions),
       clean(input.additionalNotes),
-      input.privacyConsent ? 1 : 0,
+      clientFields.privacy_consent,
       now,
       now,
       briefing.id,
+      briefing.status,
+      input.updatedAt ?? briefing.updated_at,
+      now,
     ],
   );
 
-  return getBriefingById(briefing.id);
+  if (!updated) throw new Error("O briefing mudou desde que você o abriu. Recarregue a página antes de salvar novamente.");
+  return updated;
 }
 
 export async function submitBriefing(briefing: BriefingRecord) {
-  const current = await getBriefingById(briefing.id);
-  if (!current) throw new Error("Briefing não encontrado.");
-  validateSubmission(current);
   const now = workflowNow();
+  assertBriefingEditable(briefing, now);
+  if (briefing.status !== "DRAFT" && briefing.status !== "NEEDS_INFORMATION") {
+    throw new Error("As alterações deste briefing são enviadas ao salvar.");
+  }
+  validateSubmission(briefing);
 
-  await workflowRun(
+  const updated = await workflowFirst<BriefingRecord>(
     `UPDATE briefing_requests
-     SET status = 'SUBMITTED', submitted_at = ?, updated_at = ? WHERE id = ?`,
-    [now, now, current.id],
+     SET status = 'SUBMITTED', submitted_at = ?, updated_at = ?
+     WHERE id = ? AND status = ? AND updated_at = ? AND link_expires_at > ?
+     RETURNING *`,
+    [now, now, briefing.id, briefing.status, briefing.updated_at, now],
   );
+  if (!updated) throw new Error("O briefing mudou. Recarregue a página para continuar.");
   await recordAuditEvent({
     entityType: "BRIEFING",
-    entityId: current.id,
+    entityId: briefing.id,
     eventType: "BRIEFING_SUBMITTED",
     actorType: "CLIENT",
-    actorId: current.email,
+    actorId: updated.email,
   });
-  return getBriefingById(current.id);
+  return updated;
 }
 
 export async function listBriefingAttachments(briefingId: string) {
@@ -312,6 +351,17 @@ export async function markBriefingAttachmentDeleted(id: string, briefingId: stri
 export function toPublicBriefing(briefing: BriefingRecord) {
   const safe = { ...briefing } as Partial<BriefingRecord>;
   delete safe.access_token_hash;
+  delete safe.share_token_hash;
+  delete safe.share_token_ciphertext;
+  delete safe.tax_id;
+  delete safe.billing_email;
+  delete safe.address;
+  delete safe.address_number;
+  delete safe.address_complement;
+  delete safe.province;
+  delete safe.postal_code;
+  delete safe.city;
+  delete safe.state;
   return {
     ...safe,
     contentTypes: parseStringArray(briefing.content_types_json),
@@ -321,14 +371,21 @@ export function toPublicBriefing(briefing: BriefingRecord) {
   };
 }
 
-function toPublicAttachment(attachment: BriefingAttachmentRecord) {
+export function toPublicAttachment(attachment: BriefingAttachmentRecord) {
   const safe = { ...attachment } as Partial<BriefingAttachmentRecord>;
   delete safe.storage_key;
   delete safe.sha256;
   return safe;
 }
 
-function validateSubmission(briefing: BriefingRecord) {
+function assertBriefingEditable(briefing: BriefingRecord, now: string) {
+  if (briefing.link_expires_at <= now) throw new Error("Este link de briefing expirou.");
+  if (!canEditBriefing(briefing.status)) throw new Error("Este briefing está disponível somente para consulta.");
+}
+
+function validateSubmission(briefing: Pick<BriefingRecord,
+  "responsible_name" | "email" | "whatsapp" | "project_name" | "scope_description" | "privacy_consent"
+>) {
   if (!briefing.responsible_name || !briefing.email || !briefing.whatsapp) {
     throw new Error("Preencha nome, e-mail e WhatsApp.");
   }

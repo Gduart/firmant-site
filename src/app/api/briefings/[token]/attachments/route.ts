@@ -2,7 +2,9 @@ import {
   addBriefingAttachment,
   getBriefingByToken,
   listBriefingAttachments,
+  toPublicAttachment,
 } from "@/lib/briefings/repository";
+import { canEditBriefing } from "@/lib/briefings/types";
 import { getPrivateAssetsStore } from "@/lib/cloudflare-runtime";
 import { sha256Bytes } from "@/lib/workflow/tokens";
 import { assertSameOrigin } from "@/lib/workflow/request-context";
@@ -19,9 +21,9 @@ export async function POST(request: Request, context: RouteContext) {
   if (!briefing) {
     return Response.json({ error: "Link de briefing inválido." }, { status: 404 });
   }
-  if (briefing.status !== "DRAFT" && briefing.status !== "NEEDS_INFORMATION") {
+  if (!canEditBriefing(briefing.status)) {
     return Response.json(
-      { error: "Este briefing já foi enviado e não aceita novos anexos." },
+      { error: "Este briefing está disponível somente para consulta." },
       { status: 409 },
     );
   }
@@ -81,7 +83,8 @@ export async function POST(request: Request, context: RouteContext) {
         sizeBytes: file.size,
         sha256: await sha256Bytes(bytes),
       });
-      return Response.json({ attachment });
+      if (!attachment) throw new Error("Não foi possível registrar a imagem.");
+      return Response.json({ attachment: toPublicAttachment(attachment) });
     } catch (error) {
       await store.delete(storageKey).catch(() => undefined);
       throw error;

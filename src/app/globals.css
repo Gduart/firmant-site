@@ -1499,6 +1499,22 @@ input:focus, textarea:focus, select:focus {
   gap: 24px;
 }
 
+.workflow-briefing-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.workflow-briefing-fields textarea {
+  field-sizing: content;
+}
+
+.workflow-briefing-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .workflow-form-section,
 .workflow-success-panel,
 .workflow-admin-create {

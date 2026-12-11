@@ -7,10 +7,17 @@ export type BriefingStatus =
   | "REJECTED"
   | "ARCHIVED";
 
+export function canEditBriefing(status: BriefingStatus) {
+  return status === "DRAFT" || status === "SUBMITTED"
+    || status === "IN_REVIEW" || status === "NEEDS_INFORMATION";
+}
+
 export type BriefingRecord = {
   id: string;
   reference_number: string;
   access_token_hash: string;
+  share_token_hash: string | null;
+  share_token_ciphertext: string | null;
   status: BriefingStatus;
   client_type: "PF" | "PJ" | null;
   legal_name: string | null;
@@ -42,6 +49,7 @@ export type BriefingRecord = {
   deadline_requested: string | null;
   budget_range: string | null;
   payment_preferences_json: string;
+  payment_conditions: string | null;
   additional_notes: string | null;
   privacy_consent: number;
   link_expires_at: string;
@@ -66,22 +74,11 @@ export type BriefingAttachmentRecord = {
 };
 
 export type BriefingDraftInput = {
-  clientType?: "PF" | "PJ";
-  legalName?: string;
+  updatedAt?: string;
   tradeName?: string;
-  taxId?: string;
   responsibleName?: string;
-  responsibleRole?: string;
   email?: string;
-  billingEmail?: string;
   whatsapp?: string;
-  address?: string;
-  addressNumber?: string;
-  addressComplement?: string;
-  province?: string;
-  postalCode?: string;
-  city?: string;
-  state?: string;
   site?: string;
   instagram?: string;
   projectName?: string;
@@ -96,6 +93,7 @@ export type BriefingDraftInput = {
   deadlineRequested?: string;
   budgetRange?: string;
   paymentPreferences?: string[];
+  paymentConditions?: string;
   additionalNotes?: string;
   privacyConsent?: boolean;
 };

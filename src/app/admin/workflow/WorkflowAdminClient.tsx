@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { canEditBriefing, type BriefingStatus } from "@/lib/briefings/types";
 
 type AdminMode = "briefings" | "briefing";
 
 type BriefingRow = {
   id: string;
   reference_number: string;
-  status: string;
+  status: BriefingStatus;
   responsible_name: string | null;
   email: string | null;
   whatsapp: string | null;
@@ -168,9 +169,13 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
     setAttachments([]);
   }
 
-  async function copyGeneratedUrl() {
-    await navigator.clipboard.writeText(generatedUrl);
-    setMessage("Link copiado para a área de transferência.");
+  async function copyUrl(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setMessage("Link copiado para a área de transferência.");
+    } catch {
+      setError("Selecione o endereço no campo para copiar o link.");
+    }
   }
 
   async function deleteAttachment(attachmentId: string) {
@@ -223,7 +228,7 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
             <div className="commercial-admin-actions commercial-admin-actions-block">
               <button type="button" onClick={closeBriefing}>Voltar para solicitações</button>
             </div>
-            <BriefingDetails briefing={briefing} attachments={attachments} deleteAttachment={deleteAttachment} />
+            <BriefingDetails key={briefing?.id} briefing={briefing} attachments={attachments} deleteAttachment={deleteAttachment} copyUrl={copyUrl} />
           </>
         ) : mode === "briefings" ? (
           <>
@@ -232,7 +237,7 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
               <input placeholder="Nome do contato (opcional)" value={leadName} onChange={(event) => setLeadName(event.target.value)} />
               <input type="email" placeholder="E-mail (opcional)" value={leadEmail} onChange={(event) => setLeadEmail(event.target.value)} />
               <button type="button" disabled={isLoading} onClick={() => void createLink()}>Gerar link único</button>
-              {generatedUrl && <div className="workflow-generated-link"><input readOnly value={generatedUrl} /><button type="button" onClick={() => void copyGeneratedUrl()}>Copiar</button></div>}
+              {generatedUrl && <div className="workflow-generated-link"><input aria-label="Link do briefing" readOnly value={generatedUrl} /><button type="button" onClick={() => void copyUrl(generatedUrl)}>Copiar</button></div>}
             </section>
 
             <div className="commercial-admin-filters workflow-admin-filters">
@@ -243,7 +248,7 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
             <BriefingTable rows={briefings} onOpen={openBriefing} isLoading={isLoading} />
           </>
         ) : (
-          <BriefingDetails briefing={briefing} attachments={attachments} deleteAttachment={deleteAttachment} />
+          <BriefingDetails key={briefing?.id} briefing={briefing} attachments={attachments} deleteAttachment={deleteAttachment} copyUrl={copyUrl} />
         )}
       </div>
     </section>
@@ -262,15 +267,91 @@ function BriefingTable({ rows, onOpen, isLoading }: { rows: BriefingRow[]; onOpe
   );
 }
 
-function BriefingDetails({ briefing, attachments, deleteAttachment }: { briefing: BriefingRow | null; attachments: Attachment[]; deleteAttachment: (id: string) => Promise<void> }) {
+function BriefingDetails({ briefing, attachments, deleteAttachment, copyUrl }: {
+  briefing: BriefingRow | null;
+  attachments: Attachment[];
+  deleteAttachment: (id: string) => Promise<void>;
+  copyUrl: (url: string) => Promise<void>;
+}) {
   if (!briefing) return <section className="commercial-admin-card"><p>Entre no Admin para consultar esta solicitação.</p></section>;
   const entries = [
     ["Referência", briefing.reference_number], ["Status", briefing.status], ["Responsável", briefing.responsible_name], ["E-mail", briefing.email], ["WhatsApp", briefing.whatsapp],
     ["Razão social / nome", briefing.legal_name], ["Nome fantasia", briefing.trade_name], ["CPF/CNPJ", briefing.tax_id], ["Projeto", briefing.project_name], ["Marca", briefing.brand_name],
-    ["Tipo", briefing.request_type], ["Quantidade", briefing.quantity], ["Duração", briefing.duration], ["Prazo desejado", briefing.deadline_requested], ["Orçamento informado", briefing.budget_range],
-    ["Tipos de conteúdo", joinJson(briefing.content_types_json)], ["Formatos", joinJson(briefing.formats_json)], ["Plataformas", joinJson(briefing.platforms_json)], ["Pagamento", joinJson(briefing.payment_preferences_json)],
+    ["Tipo", briefing.request_type], ["Quantidade", briefing.quantity], ["Duração", briefing.duration], ["Prazo desejado", briefing.deadline_requested],
+    ["Tipos de conteúdo", joinJson(briefing.content_types_json)], ["Formatos", joinJson(briefing.formats_json)], ["Plataformas", joinJson(briefing.platforms_json)],
   ];
-  return <div className="commercial-admin-detail-grid"><section className="commercial-admin-card"><h2>Dados do briefing</h2><dl className="commercial-admin-definition">{entries.map(([label, value]) => <div key={String(label)}><dt>{String(label)}</dt><dd>{value ? String(value) : "Não informado"}</dd></div>)}</dl></section><section className="commercial-admin-card"><h2>Necessidade</h2><p>{String(briefing.scope_description ?? "Não informada")}</p><h2 className="workflow-subheading">Observações</h2><p>{String(briefing.additional_notes ?? "Sem observações adicionais.")}</p><div className="commercial-admin-actions commercial-admin-actions-block"><Link href={`/admin/propostas?briefingId=${briefing.id}`}>Criar proposta</Link></div></section><section className="commercial-admin-card commercial-admin-wide"><h2>Anexos temporários</h2><div className="workflow-admin-attachments">{attachments.map((attachment) => <article key={attachment.id}><a href={`/api/admin/briefings/${briefing.id}/attachments/${attachment.id}`} target="_blank" rel="noreferrer">{attachment.original_filename}</a><span>{formatBytes(attachment.size_bytes)} · expira {formatDate(attachment.expires_at)}</span><button type="button" onClick={() => void deleteAttachment(attachment.id)}>Excluir agora</button></article>)}{attachments.length === 0 && <p>Nenhum anexo disponível.</p>}</div></section></div>;
+  return (
+    <div className="commercial-admin-detail-grid">
+      <BriefingShareLink briefing={briefing} copyUrl={copyUrl} />
+      <section className="commercial-admin-card">
+        <h2>Dados do briefing</h2>
+        <dl className="commercial-admin-definition">
+          {entries.map(([label, value]) => <div key={String(label)}><dt>{String(label)}</dt><dd>{value ? String(value) : "Não informado"}</dd></div>)}
+        </dl>
+      </section>
+      <section className="commercial-admin-card">
+        <h2>Necessidade</h2>
+        <p className="workflow-briefing-text">{String(briefing.scope_description ?? "Não informada")}</p>
+        <h2 className="workflow-subheading">Investimento e condições de pagamento</h2>
+        <dl className="commercial-admin-definition">
+          <div><dt>Orçamento</dt><dd>{String(briefing.budget_range ?? "Não informado")}</dd></div>
+          <div><dt>Preferências</dt><dd>{joinJson(briefing.payment_preferences_json) || "Não informadas"}</dd></div>
+          <div><dt>Condições</dt><dd className="workflow-briefing-text">{String(briefing.payment_conditions ?? "Não informadas neste campo")}</dd></div>
+        </dl>
+        <h2 className="workflow-subheading">Observações</h2>
+        <p className="workflow-briefing-text">{String(briefing.additional_notes ?? "Sem observações adicionais.")}</p>
+        <div className="commercial-admin-actions commercial-admin-actions-block">
+          <Link href={`/admin/propostas?briefingId=${briefing.id}`}>Criar proposta</Link>
+        </div>
+      </section>
+      <section className="commercial-admin-card commercial-admin-wide">
+        <h2>Anexos temporários</h2>
+        <div className="workflow-admin-attachments">
+          {attachments.map((attachment) => <article key={attachment.id}><a href={`/api/admin/briefings/${briefing.id}/attachments/${attachment.id}`} target="_blank" rel="noreferrer">{attachment.original_filename}</a><span>{formatBytes(attachment.size_bytes)} · expira {formatDate(attachment.expires_at)}</span><button type="button" onClick={() => void deleteAttachment(attachment.id)}>Excluir agora</button></article>)}
+          {attachments.length === 0 && <p>Nenhum anexo disponível.</p>}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function BriefingShareLink({ briefing, copyUrl }: { briefing: BriefingRow; copyUrl: (url: string) => Promise<void> }) {
+  const [url, setUrl] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function prepareLink() {
+    setPending(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/admin/briefings/${briefing.id}`, { method: "POST", credentials: "same-origin" });
+      const data = await response.json();
+      if (!response.ok || !data.publicUrl) throw new Error(data.error ?? "Falha ao preparar link.");
+      setUrl(data.publicUrl);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Falha ao preparar link.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="commercial-admin-card commercial-admin-wide">
+      <h2>Link para a cliente</h2>
+      <p>{canEditBriefing(briefing.status) ? "A cliente pode abrir o briefing completo, editar e salvar as alterações pelo link." : "O link dá acesso à consulta deste briefing."}</p>
+      {error && <div role="alert" className="commercial-admin-alert commercial-admin-alert-error">{error}</div>}
+      {url ? (
+        <div className="workflow-generated-link">
+          <input aria-label="Endereço do briefing" readOnly value={url} onFocus={(event) => event.currentTarget.select()} />
+          <button type="button" onClick={() => void copyUrl(url)}>Copiar link</button>
+        </div>
+      ) : (
+        <div className="commercial-admin-actions commercial-admin-actions-block">
+          <button type="button" disabled={pending} onClick={() => void prepareLink()}>{pending ? "Preparando..." : "Gerar link para compartilhar"}</button>
+        </div>
+      )}
+    </section>
+  );
 }
 
 function StatusBadge({ status }: { status: string }) { return <span className={`workflow-status workflow-status-${status.toLowerCase()}`}>{status}</span>; }

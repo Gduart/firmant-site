@@ -3,6 +3,7 @@ import {
   getBriefingByToken,
   markBriefingAttachmentDeleted,
 } from "@/lib/briefings/repository";
+import { canEditBriefing } from "@/lib/briefings/types";
 import { getPrivateAssetsStore } from "@/lib/cloudflare-runtime";
 import { assertSameOrigin } from "@/lib/workflow/request-context";
 
@@ -15,6 +16,9 @@ export async function GET(_request: Request, context: RouteContext) {
   const briefing = await getBriefingByToken(token);
   if (!briefing) {
     return Response.json({ error: "Link inválido." }, { status: 404 });
+  }
+  if (new Date(briefing.link_expires_at).getTime() <= Date.now()) {
+    return Response.json({ error: "Este link expirou." }, { status: 410 });
   }
   const attachment = await getBriefingAttachment(attachmentId, briefing.id);
   if (!attachment) {
@@ -42,8 +46,11 @@ export async function DELETE(request: Request, context: RouteContext) {
   if (!briefing) {
     return Response.json({ error: "Link inválido." }, { status: 404 });
   }
-  if (briefing.status !== "DRAFT" && briefing.status !== "NEEDS_INFORMATION") {
-    return Response.json({ error: "Briefing já enviado." }, { status: 409 });
+  if (new Date(briefing.link_expires_at).getTime() <= Date.now()) {
+    return Response.json({ error: "Este link expirou." }, { status: 410 });
+  }
+  if (!canEditBriefing(briefing.status)) {
+    return Response.json({ error: "Este briefing está disponível somente para consulta." }, { status: 409 });
   }
   const attachment = await getBriefingAttachment(attachmentId, briefing.id);
   if (!attachment) {

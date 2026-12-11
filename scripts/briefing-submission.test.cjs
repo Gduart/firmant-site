@@ -18,9 +18,15 @@ function repository(record) {
     exports,
     require(name) {
       if (name === "@/lib/workflow/db") return {
-        workflowFirst: async () => record,
+        workflowFirst: async (sql, values) => {
+          if (sql.trimStart().startsWith("UPDATE")) writes.push([sql, values]);
+          return record;
+        },
         workflowRun: async (...args) => { writes.push(args); },
         workflowNow: () => new Date().toISOString(),
+      };
+      if (name === "@/lib/briefings/types") return {
+        canEditBriefing: status => ["DRAFT", "SUBMITTED", "IN_REVIEW", "NEEDS_INFORMATION"].includes(status),
       };
       if (name === "@/lib/workflow/audit") return { recordAuditEvent: async event => { audits.push(event); } };
       if (["@/lib/cloudflare-runtime", "@/lib/workflow/tokens"].includes(name)) return {};
@@ -61,7 +67,35 @@ test("partial draft accepts an international phone without fiscal data", async (
   const repo = repository(minimal);
   await repo.saveBriefingDraft(minimal, { whatsapp: "+44 7700 900123" });
   const values = repo.writes[0][1];
-  assert.equal(values[8], "447700900123");
-  assert.equal(values[3], null);
-  assert.equal(values[9], null);
+  assert.equal(values[3], "447700900123");
+  assert.doesNotMatch(repo.writes[0][0], /tax_id|postal_code/);
+});
+
+test("a submitted briefing can save scope and payment conditions without changing status", async () => {
+  const record = { ...minimal, status: "SUBMITTED", updated_at: "2026-12-10T00:00:00.000Z" };
+  const repo = repository(record);
+  await repo.saveBriefingDraft(record, {
+    responsibleName: record.responsible_name, email: record.email, whatsapp: record.whatsapp,
+    projectName: record.project_name, scopeDescription: "Updated service scope", privacyConsent: true,
+    paymentPreferences: ["Transferência bancária"], paymentConditions: "Entrada de £300",
+    updatedAt: record.updated_at,
+  });
+  const [sql, values] = repo.writes[0];
+  assert.match(sql, /payment_conditions = \?/);
+  assert.match(sql, /WHERE id = \? AND status = \? AND updated_at = \?/);
+  assert.ok(values.includes("Entrada de £300"));
+  assert.ok(values.includes("Updated service scope"));
+  assert.ok(values.includes(record.updated_at));
+  assert.doesNotMatch(sql, /SET status/);
+});
+
+test("converted and expired briefings reject edits", async () => {
+  for (const record of [
+    { ...minimal, status: "CONVERTED" },
+    { ...minimal, status: "SUBMITTED", link_expires_at: "2000-01-01T00:00:00.000Z" },
+  ]) {
+    const repo = repository(record);
+    await assert.rejects(repo.saveBriefingDraft(record, {}));
+    assert.equal(repo.writes.length, 0);
+  }
 });

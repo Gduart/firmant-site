@@ -1,24 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { canEditBriefing, type BriefingStatus } from "@/lib/briefings/types";
 
 type BriefingForm = {
-  clientType: "PF" | "PJ";
   legalName: string;
   tradeName: string;
-  taxId: string;
   responsibleName: string;
   responsibleRole: string;
   email: string;
-  billingEmail: string;
   whatsapp: string;
-  address: string;
-  addressNumber: string;
-  addressComplement: string;
-  province: string;
-  postalCode: string;
-  city: string;
-  state: string;
   site: string;
   instagram: string;
   projectName: string;
@@ -33,6 +24,7 @@ type BriefingForm = {
   deadlineRequested: string;
   budgetRange: string;
   paymentPreferences: string[];
+  paymentConditions: string;
   additionalNotes: string;
   privacyConsent: boolean;
 };
@@ -47,23 +39,14 @@ type Attachment = {
 
 type PublicBriefing = {
   reference_number: string;
-  status: string;
-  client_type: "PF" | "PJ" | null;
+  status: BriefingStatus;
+  updated_at: string;
   legal_name: string | null;
   trade_name: string | null;
-  tax_id: string | null;
   responsible_name: string | null;
   responsible_role: string | null;
   email: string | null;
-  billing_email: string | null;
   whatsapp: string | null;
-  address: string | null;
-  address_number: string | null;
-  address_complement: string | null;
-  province: string | null;
-  postal_code: string | null;
-  city: string | null;
-  state: string | null;
   site: string | null;
   instagram: string | null;
   project_name: string | null;
@@ -80,25 +63,16 @@ type PublicBriefing = {
   formats: string[];
   platforms: string[];
   paymentPreferences: string[];
+  payment_conditions: string | null;
 };
 
 const emptyForm: BriefingForm = {
-  clientType: "PJ",
   legalName: "",
   tradeName: "",
-  taxId: "",
   responsibleName: "",
   responsibleRole: "",
   email: "",
-  billingEmail: "",
   whatsapp: "",
-  address: "",
-  addressNumber: "",
-  addressComplement: "",
-  province: "",
-  postalCode: "",
-  city: "",
-  state: "",
   site: "",
   instagram: "",
   projectName: "",
@@ -113,6 +87,7 @@ const emptyForm: BriefingForm = {
   deadlineRequested: "",
   budgetRange: "",
   paymentPreferences: [],
+  paymentConditions: "",
   additionalNotes: "",
   privacyConsent: false,
 };
@@ -121,25 +96,28 @@ const options = {
   contentTypes: ["Reel", "Story", "UGC", "Anúncio", "Carrossel", "Imagem", "Vídeo YouTube", "Institucional", "Outro"],
   formats: ["9:16", "16:9", "1:1", "4:5", "Ainda não sei"],
   platforms: ["Instagram", "Facebook", "TikTok", "YouTube", "LinkedIn", "Site", "Mídia paga", "Outro"],
-  paymentPreferences: ["PIX", "Cartão de crédito", "Boleto", "A definir"],
+  paymentPreferences: ["PIX", "Cartão de crédito", "Boleto", "Transferência bancária", "A definir"],
 };
 
 export function BriefingClient({ token }: { token: string }) {
   const [form, setForm] = useState<BriefingForm>(emptyForm);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [reference, setReference] = useState("");
-  const [status, setStatus] = useState("DRAFT");
+  const [status, setStatus] = useState<BriefingStatus>("DRAFT");
+  const [updatedAt, setUpdatedAt] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  const locked = !["DRAFT", "NEEDS_INFORMATION"].includes(status);
+  const locked = !canEditBriefing(status);
+  const alreadySubmitted = status === "SUBMITTED" || status === "IN_REVIEW";
   const endpoint = useMemo(() => `/api/briefings/${token}`, [token]);
 
   const load = useCallback(async () => {
     setIsLoading(true);
+    setReference("");
     setError("");
     try {
       const response = await fetch(endpoint, { cache: "no-store" });
@@ -148,6 +126,7 @@ export function BriefingClient({ token }: { token: string }) {
       const briefing = data.briefing as PublicBriefing;
       setReference(briefing.reference_number);
       setStatus(briefing.status);
+      setUpdatedAt(briefing.updated_at);
       setAttachments(data.attachments ?? []);
       setForm(mapBriefingToForm(briefing));
     } catch (reason) {
@@ -182,15 +161,22 @@ export function BriefingClient({ token }: { token: string }) {
       const response = await fetch(endpoint, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, updatedAt }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? "Falha ao salvar.");
-      if (showSuccess) setMessage("Rascunho salvo com segurança.");
-      return true;
+      const saved = data.briefing as PublicBriefing;
+      setUpdatedAt(saved.updated_at);
+      setForm(mapBriefingToForm(saved));
+      if (showSuccess) setMessage(alreadySubmitted
+        ? "Alterações salvas. A FIRMANT já pode ver a versão atualizada."
+        : "Rascunho salvo com segurança.");
+      if (showSuccess) window.scrollTo({ top: 0, behavior: "smooth" });
+      return saved;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Falha ao salvar.");
-      return false;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return null;
     } finally {
       setIsSaving(false);
     }
@@ -205,12 +191,14 @@ export function BriefingClient({ token }: { token: string }) {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "submit" }),
+        body: JSON.stringify({ action: "submit", updatedAt: saved.updated_at }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? "Falha ao enviar briefing.");
-      setStatus("SUBMITTED");
+      setStatus(data.briefing.status);
+      setUpdatedAt(data.briefing.updated_at);
       setMessage("Briefing enviado. A FIRMANT já pode analisá-lo.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Falha ao enviar briefing.");
     } finally {
@@ -230,9 +218,9 @@ export function BriefingClient({ token }: { token: string }) {
         const response = await fetch(`${endpoint}/attachments`, { method: "POST", body });
         const data = await response.json();
         if (!response.ok) throw new Error(`${file.name}: ${data.error ?? "Falha no upload."}`);
+        setAttachments((current) => [...current, data.attachment as Attachment]);
       }
       setMessage("Imagem(ns) anexada(s). Os arquivos expiram automaticamente em sete dias.");
-      await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Falha no upload.");
     } finally {
@@ -261,20 +249,27 @@ export function BriefingClient({ token }: { token: string }) {
       <div className="workflow-public-shell">
         <header className="workflow-public-header">
           <span>Solicitação exclusiva · {reference}</span>
-          <h1>Conte-nos o que sua marca precisa.</h1>
+          <h1>{alreadySubmitted || locked ? "Briefing do projeto" : "Conte-nos o que sua marca precisa."}</h1>
           <p>Este briefing reúne as informações necessárias para a FIRMANT analisar o projeto e preparar uma proposta comercial precisa.</p>
         </header>
 
-        {error && <div className="workflow-alert workflow-alert-error">{error}</div>}
-        {message && <div className="workflow-alert workflow-alert-success">{message}</div>}
+        {error && <div role="alert" className="workflow-alert workflow-alert-error">{error}</div>}
+        {message && <div role="status" className="workflow-alert workflow-alert-success">{message}</div>}
 
-        {locked ? (
-          <div className="workflow-success-panel">
-            <strong>Briefing enviado ✓</strong>
-            <p>As informações foram registradas. A FIRMANT entrará em contato após a análise.</p>
-          </div>
-        ) : (
-          <form className="workflow-form" onSubmit={(event) => { event.preventDefault(); void submitBriefing(); }}>
+        {reference && (
+          <form className="workflow-form" onSubmit={(event) => {
+            event.preventDefault();
+            if (locked || isSaving || isUploading) return;
+            if (alreadySubmitted) void saveDraft();
+            else void submitBriefing();
+          }}>
+            {(alreadySubmitted || locked) && (
+              <div className="workflow-success-panel">
+                <strong>{locked ? "Briefing para consulta" : "Briefing enviado para análise"}</strong>
+                <p>{locked ? "Confira abaixo os dados registrados." : "Confira os dados abaixo. Você pode editar e salvar as alterações pelo mesmo link."}</p>
+              </div>
+            )}
+            <fieldset className="workflow-form workflow-briefing-fields" disabled={locked || isSaving}>
             <FormSection title="1. Cliente e contato" description="Para preparar a proposta, precisamos apenas do seu nome, e-mail e WhatsApp. Documentos e endereço serão solicitados na etapa de contratação, após a aprovação.">
               <div className="workflow-field-grid">
                 <TextField required label="Nome" value={form.responsibleName} onChange={(value) => update("responsibleName", value)} />
@@ -283,6 +278,12 @@ export function BriefingClient({ token }: { token: string }) {
                 <TextField label="Empresa / marca (opcional)" value={form.tradeName} onChange={(value) => update("tradeName", value)} />
                 <TextField label="Instagram (opcional)" value={form.instagram} onChange={(value) => update("instagram", value)} />
                 <TextField label="Site (opcional)" value={form.site} onChange={(value) => update("site", value)} />
+                {form.legalName && form.legalName !== form.responsibleName && (
+                  <label className="workflow-field"><span>Razão social / nome cadastrado</span><input readOnly value={form.legalName} /></label>
+                )}
+                {form.responsibleRole && (
+                  <label className="workflow-field"><span>Cargo cadastrado</span><input readOnly value={form.responsibleRole} /></label>
+                )}
               </div>
             </FormSection>
 
@@ -301,25 +302,26 @@ export function BriefingClient({ token }: { token: string }) {
               <OptionGroup title="Plataformas" values={options.platforms} selected={form.platforms} onToggle={(value) => toggle("platforms", value)} />
             </FormSection>
 
-            <FormSection title="3. Investimento e condições" description="Essas respostas orientam a proposta; não representam cobrança ou aceite.">
-              <TextField label="Faixa de orçamento disponível" placeholder="Ex.: até R$ 1.500 / ainda não definido" value={form.budgetRange} onChange={(value) => update("budgetRange", value)} />
+            <FormSection title="3. Investimento e condições de pagamento" description="O orçamento e as condições informados aqui orientam a preparação da proposta comercial.">
+              <TextField label="Faixa de orçamento disponível" placeholder="Ex.: até £1.500, R$ 1.500 ou a definir" value={form.budgetRange} onChange={(value) => update("budgetRange", value)} />
               <OptionGroup title="Preferências de pagamento" values={options.paymentPreferences} selected={form.paymentPreferences} onToggle={(value) => toggle("paymentPreferences", value)} />
+              <TextAreaField label="Condições de pagamento (opcional)" placeholder="Ex.: entrada, parcelas, vencimentos e moeda" value={form.paymentConditions} onChange={(value) => update("paymentConditions", value)} />
               <TextAreaField label="Observações adicionais" value={form.additionalNotes} onChange={(value) => update("additionalNotes", value)} />
             </FormSection>
 
             <FormSection title="4. Referências visuais" description="Até 10 imagens JPG ou PNG, com no máximo 10 MB cada. Exclusão automática em sete dias.">
-              <label className="workflow-upload">
+              {!locked && <label className="workflow-upload">
                 <input type="file" accept="image/jpeg,image/png" multiple disabled={isUploading || attachments.length >= 10} onChange={(event) => { void uploadImages(event.target.files); event.currentTarget.value = ""; }} />
                 <strong>{isUploading ? "Enviando imagens..." : "Selecionar imagens"}</strong>
                 <small>{attachments.length}/10 arquivos enviados</small>
-              </label>
+              </label>}
               <div className="workflow-attachment-grid">
                 {attachments.map((attachment) => (
                   <article key={attachment.id}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={`${endpoint}/attachments/${attachment.id}`} alt={attachment.original_filename} />
                     <div><strong>{attachment.original_filename}</strong><span>{formatBytes(attachment.size_bytes)}</span></div>
-                    <button type="button" onClick={() => void deleteAttachment(attachment.id)}>Excluir</button>
+                    {!locked && <button type="button" disabled={isUploading} onClick={() => void deleteAttachment(attachment.id)}>Excluir</button>}
                   </article>
                 ))}
               </div>
@@ -330,10 +332,13 @@ export function BriefingClient({ token }: { token: string }) {
               <span>Autorizo o tratamento destes dados e arquivos pela FIRMANT exclusivamente para análise, elaboração da proposta e comunicação sobre este projeto.</span>
             </label>
 
-            <div className="workflow-form-actions">
-              <button type="button" disabled={isSaving || isUploading} onClick={() => void saveDraft()}>{isSaving ? "Salvando..." : "Salvar rascunho"}</button>
-              <button className="workflow-primary-action" type="submit" disabled={isSaving || isUploading}>Enviar briefing para análise</button>
-            </div>
+            {!locked && <div className="workflow-form-actions">
+              {!alreadySubmitted && <button type="button" disabled={isSaving || isUploading} onClick={() => void saveDraft()}>Salvar rascunho</button>}
+              <button className="workflow-primary-action" type="submit" disabled={isSaving || isUploading}>
+                {isSaving ? "Salvando..." : alreadySubmitted ? "Salvar alterações" : "Enviar briefing para análise"}
+              </button>
+            </div>}
+            </fieldset>
           </form>
         )}
       </div>
@@ -349,32 +354,22 @@ function TextField({ label, value, onChange, type = "text", required, placeholde
   return <label className="workflow-field"><span>{label}{required ? " *" : ""}</span><input type={type} value={value} required={required} placeholder={placeholder} maxLength={maxLength} min={min} onChange={(event) => onChange(event.target.value)} /></label>;
 }
 
-function TextAreaField({ label, value, onChange, required }: { label: string; value: string; onChange: (value: string) => void; required?: boolean }) {
-  return <label className="workflow-field workflow-field-wide"><span>{label}{required ? " *" : ""}</span><textarea value={value} required={required} onChange={(event) => onChange(event.target.value)} /></label>;
+function TextAreaField({ label, value, onChange, required, placeholder }: { label: string; value: string; onChange: (value: string) => void; required?: boolean; placeholder?: string }) {
+  return <label className="workflow-field workflow-field-wide"><span>{label}{required ? " *" : ""}</span><textarea value={value} required={required} maxLength={5000} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} /></label>;
 }
 
 function OptionGroup({ title, values, selected, onToggle }: { title: string; values: string[]; selected: string[]; onToggle: (value: string) => void }) {
-  return <fieldset className="workflow-options"><legend>{title}</legend><div>{values.map((value) => <label key={value}><input type="checkbox" checked={selected.includes(value)} onChange={() => onToggle(value)} /><span>{value}</span></label>)}</div></fieldset>;
+  return <fieldset className="workflow-options"><legend>{title}</legend><div>{Array.from(new Set([...values, ...selected])).map((value) => <label key={value}><input type="checkbox" checked={selected.includes(value)} onChange={() => onToggle(value)} /><span>{value}</span></label>)}</div></fieldset>;
 }
 
 function mapBriefingToForm(briefing: PublicBriefing): BriefingForm {
   return {
-    clientType: briefing.client_type ?? "PJ",
     legalName: briefing.legal_name ?? "",
     tradeName: briefing.trade_name ?? "",
-    taxId: briefing.tax_id ?? "",
     responsibleName: briefing.responsible_name ?? "",
     responsibleRole: briefing.responsible_role ?? "",
     email: briefing.email ?? "",
-    billingEmail: briefing.billing_email ?? "",
     whatsapp: briefing.whatsapp ?? "",
-    address: briefing.address ?? "",
-    addressNumber: briefing.address_number ?? "",
-    addressComplement: briefing.address_complement ?? "",
-    province: briefing.province ?? "",
-    postalCode: briefing.postal_code ?? "",
-    city: briefing.city ?? "",
-    state: briefing.state ?? "",
     site: briefing.site ?? "",
     instagram: briefing.instagram ?? "",
     projectName: briefing.project_name ?? "",
@@ -389,6 +384,7 @@ function mapBriefingToForm(briefing: PublicBriefing): BriefingForm {
     deadlineRequested: briefing.deadline_requested ?? "",
     budgetRange: briefing.budget_range ?? "",
     paymentPreferences: briefing.paymentPreferences,
+    paymentConditions: briefing.payment_conditions ?? "",
     additionalNotes: briefing.additional_notes ?? "",
     privacyConsent: Boolean(briefing.privacy_consent),
   };

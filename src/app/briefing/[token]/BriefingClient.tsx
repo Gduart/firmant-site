@@ -101,7 +101,9 @@ const options = {
 
 type BriefingClientProps = { token: string } | {
   adminBriefingId: string;
-  onSaved: (briefing: PublicBriefing) => void;
+  proposalSubmitId: string;
+  proposalSubmitLabel: string;
+  onSaved: (briefing: PublicBriefing, continueToProposal: boolean) => void;
 };
 
 export function BriefingClient(props: BriefingClientProps) {
@@ -159,7 +161,7 @@ export function BriefingClient(props: BriefingClientProps) {
     }));
   }
 
-  async function saveDraft(showSuccess = true) {
+  async function saveDraft(showSuccess = true, continueToProposal = false) {
     setIsSaving(true);
     setError("");
     setMessage("");
@@ -174,7 +176,7 @@ export function BriefingClient(props: BriefingClientProps) {
       const saved = data.briefing as PublicBriefing;
       setUpdatedAt(saved.updated_at);
       setForm(mapBriefingToForm(saved));
-      if (isAdmin) props.onSaved(saved);
+      if (isAdmin) props.onSaved(saved, continueToProposal);
       if (showSuccess) setMessage(alreadySubmitted
         ? "Alterações salvas. A FIRMANT já pode ver a versão atualizada."
         : "Rascunho salvo com segurança.");
@@ -262,7 +264,10 @@ export function BriefingClient(props: BriefingClientProps) {
           <form className="workflow-form" onSubmit={(event) => {
             event.preventDefault();
             if (locked || isSaving || isUploading) return;
-            if (isAdmin || alreadySubmitted) void saveDraft();
+            if (isAdmin) {
+              const submitter = (event.nativeEvent as SubmitEvent).submitter;
+              void saveDraft(true, submitter?.id === props.proposalSubmitId);
+            } else if (alreadySubmitted) void saveDraft();
             else void submitBriefing();
           }}>
             {!isAdmin && (alreadySubmitted || locked) && (
@@ -339,6 +344,7 @@ export function BriefingClient(props: BriefingClientProps) {
               <button className="workflow-primary-action" type="submit" disabled={isSaving || isUploading}>
                 {isSaving ? "Salvando..." : isAdmin || alreadySubmitted ? "Salvar alterações" : "Enviar briefing para análise"}
               </button>
+              {isAdmin && <button type="submit" id={props.proposalSubmitId} disabled={isSaving}>{props.proposalSubmitLabel}</button>}
             </div>}
             </fieldset>
           </form>

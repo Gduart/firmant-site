@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { canEditBriefing, type BriefingStatus } from "@/lib/briefings/types";
+import { canEditBriefing, type BriefingCommercialProgress, type BriefingStatus } from "@/lib/briefings/types";
 import { BriefingClient } from "@/app/briefing/[token]/BriefingClient";
 
 type AdminMode = "briefings" | "briefing";
@@ -37,6 +37,7 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
   const [password, setPassword] = useState("");
   const [briefings, setBriefings] = useState<BriefingRow[]>([]);
   const [briefing, setBriefing] = useState<BriefingRow | null>(null);
+  const [commercialProgress, setCommercialProgress] = useState<BriefingCommercialProgress | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [selectedBriefingId, setSelectedBriefingId] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -45,6 +46,7 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
   const [leadEmail, setLeadEmail] = useState("");
   const [createdLink, setCreatedLink] = useState<{ id: string; url: string } | null>(null);
   const [editing, setEditing] = useState(false);
+  const [openingProposal, setOpeningProposal] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [error, setError] = useState("");
@@ -59,6 +61,7 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
   }, [id, mode, q, status]);
 
   const activeBriefingId = mode === "briefing" ? id : selectedBriefingId ?? undefined;
+  const proposalSubmitId = "save-briefing-and-open-proposal";
 
   const loadData = useCallback(async (silentUnauthorized = false) => {
     setIsLoading(true);
@@ -73,6 +76,7 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
       if (mode === "briefing") {
         setBriefing(data.briefing ?? null);
         setAttachments(data.attachments ?? []);
+        setCommercialProgress(data.commercialProgress ?? null);
       } else {
         setBriefings(data.briefings ?? []);
       }
@@ -136,6 +140,7 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
       setLeadName("");
       setLeadEmail("");
       setBriefing(created);
+      setCommercialProgress(null);
       setAttachments([]);
       setSelectedBriefingId(created.id);
       setEditing(true);
@@ -161,6 +166,7 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
       if (!response.ok) throw new Error(data.error ?? "Falha ao carregar a solicitação.");
       setBriefing(data.briefing ?? null);
       setAttachments(data.attachments ?? []);
+      setCommercialProgress(data.commercialProgress ?? null);
       setSelectedBriefingId(briefingId);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (reason) {
@@ -175,8 +181,35 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
     setCreatedLink(null);
     setSelectedBriefingId(null);
     setBriefing(null);
+    setCommercialProgress(null);
     setAttachments([]);
     void loadData();
+  }
+
+  async function openOrCreateProposal(briefingId: string) {
+    if (openingProposal) return;
+    setOpeningProposal(true);
+    setError("");
+    try {
+      let proposalId = commercialProgress?.proposal_id;
+      if (!proposalId) {
+        const response = await fetch("/api/admin/proposals", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ briefingId }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.proposal?.id) {
+          throw new Error(data.error ?? "Não foi possível criar a proposta.");
+        }
+        proposalId = data.proposal.id as string;
+      }
+      window.location.assign(`/admin/propostas?proposalId=${encodeURIComponent(proposalId)}`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível abrir a proposta.");
+      setOpeningProposal(false);
+    }
   }
 
   async function copyUrl(url: string) {
@@ -236,17 +269,35 @@ export function WorkflowAdminClient({ mode, id }: { mode: AdminMode; id?: string
         {mode === "briefing" || selectedBriefingId ? (
           <>
             <div className="commercial-admin-actions commercial-admin-actions-block">
-              {mode === "briefings" && <button type="button" onClick={closeBriefing}>Voltar para solicitações</button>}
+              {mode === "briefings" && <button type="button" disabled={openingProposal} onClick={closeBriefing}>Voltar para solicitações</button>}
               {briefing && canEditBriefing(briefing.status) && (
-                <button type="button" onClick={() => setEditing(!editing)}>{editing ? "Voltar aos dados do briefing" : "Editar briefing"}</button>
+                <button type="button" disabled={openingProposal} onClick={() => setEditing(!editing)}>{editing ? "Voltar aos dados do briefing" : "Editar briefing"}</button>
               )}
             </div>
+            {briefing && (
+              <BriefingCommercialSteps
+                briefingStatus={briefing.status}
+                progress={commercialProgress}
+                editing={editing}
+                openingProposal={openingProposal}
+                onOpenProposal={() => {
+                  if (editing) document.getElementById(proposalSubmitId)?.click();
+                  else void openOrCreateProposal(briefing.id);
+                }}
+              />
+            )}
             {editing && briefing ? (
-              <BriefingClient adminBriefingId={briefing.id} onSaved={(updated) => {
-                setBriefing((current) => current ? { ...current, ...updated } : current);
-                setEditing(false);
-                setMessage("Briefing atualizado. As alterações já aparecem no link da cliente.");
-              }} />
+              <BriefingClient
+                adminBriefingId={briefing.id}
+                proposalSubmitId={proposalSubmitId}
+                proposalSubmitLabel={commercialProgress ? "Salvar e abrir proposta" : "Salvar e criar proposta"}
+                onSaved={(updated, continueToProposal) => {
+                  setBriefing((current) => current ? { ...current, ...updated } : current);
+                  setEditing(false);
+                  setMessage("Briefing atualizado. As alterações já aparecem no link da cliente.");
+                  if (continueToProposal) void openOrCreateProposal(briefing.id);
+                }}
+              />
             ) : (
               <BriefingDetails key={briefing?.id} briefing={briefing} attachments={attachments} deleteAttachment={deleteAttachment} copyUrl={copyUrl} initialUrl={createdLink && createdLink.id === briefing?.id ? createdLink.url : ""} />
             )}
@@ -319,9 +370,6 @@ function BriefingDetails({ briefing, attachments, deleteAttachment, copyUrl, ini
         </dl>
         <h2 className="workflow-subheading">Observações</h2>
         <p className="workflow-briefing-text">{String(briefing.additional_notes ?? "Sem observações adicionais.")}</p>
-        <div className="commercial-admin-actions commercial-admin-actions-block">
-          <Link href={`/admin/propostas?briefingId=${briefing.id}`}>Criar proposta</Link>
-        </div>
       </section>
       <section className="commercial-admin-card commercial-admin-wide">
         <h2>Anexos temporários</h2>
@@ -331,6 +379,64 @@ function BriefingDetails({ briefing, attachments, deleteAttachment, copyUrl, ini
         </div>
       </section>
     </div>
+  );
+}
+
+function BriefingCommercialSteps({ briefingStatus, progress, editing, openingProposal, onOpenProposal }: {
+  briefingStatus: BriefingStatus;
+  progress: BriefingCommercialProgress | null;
+  editing: boolean;
+  openingProposal: boolean;
+  onOpenProposal: () => void;
+}) {
+  const accepted = progress?.proposal_status === "ACCEPTED";
+  const depositPaid = accepted && progress?.deposit_status === "PAID";
+  const materialsApproved = !!progress?.project_status
+    && ["APPROVED", "AWAITING_BALANCE", "READY_FOR_DELIVERY", "COMPLETED"].includes(progress.project_status);
+  const proposalLabel = progress ? "Abrir proposta" : "Criar proposta";
+  const proposalState = progress?.proposal_status === "DRAFT" ? "Em rascunho"
+    : progress?.proposal_status === "EXPIRED" ? "Expirada"
+    : progress?.proposal_status === "REJECTED" ? "Recusada"
+    : progress ? "Publicada" : "A definir valores";
+  const materialsState = materialsApproved ? "Material aprovado" : progress?.project_status === "WAITING_CLIENT"
+    ? "Aguardando aprovação do cliente" : progress?.project_status === "REVISION_REQUESTED"
+      ? "Cliente solicitou ajustes" : "Enviar prévias e gerar link de revisão";
+
+  return (
+    <section className="commercial-admin-card briefing-commercial-steps">
+      <h2>Etapas da solicitação</h2>
+      <ol className="proposal-content-steps">
+        <li className={briefingStatus === "CONVERTED" ? "is-complete" : ""}>
+          <strong>1. Analisar briefing</strong>
+          <span>{briefingStatus === "DRAFT" ? "Em preenchimento" : "Confira o escopo e as condições informadas"}</span>
+        </li>
+        <li className={progress ? "is-complete" : ""}>
+          <strong>2. Proposta e valores</strong>
+          <span>{progress ? `${progress.proposal_number} · ${proposalState}` : proposalState}</span>
+        </li>
+        <li className={depositPaid ? "is-complete" : ""}>
+          <strong>3. Aceite e entrada</strong>
+          <span>{depositPaid ? "Entrada de 50% confirmada" : accepted ? "Aguardando entrada de 50%" : "Aguardando o aceite da proposta"}</span>
+        </li>
+        <li className={materialsApproved ? "is-complete" : ""}>
+          <strong>4. Material e aprovação</strong>
+          <span>{depositPaid || materialsApproved ? materialsState : "Disponível após a confirmação da entrada"}</span>
+        </li>
+      </ol>
+      <div className="commercial-admin-actions commercial-admin-actions-block">
+        <button
+          className="workflow-primary-action"
+          type="button"
+          disabled={openingProposal}
+          onClick={onOpenProposal}
+        >
+          {openingProposal ? "Abrindo proposta..." : editing ? `Salvar e ${proposalLabel.toLowerCase()}` : proposalLabel}
+        </button>
+        {(depositPaid || materialsApproved) && progress?.project_id && (
+          <Link href={`/admin/conteudos/${progress.project_id}`}>Abrir materiais e aprovação</Link>
+        )}
+      </div>
+    </section>
   );
 }
 

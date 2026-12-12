@@ -16,9 +16,9 @@ export async function GET(request: Request, context: RouteContext) {
   if (!result) {
     return Response.json({ error: "Briefing não encontrado." }, { status: 404 });
   }
-  const { briefing, attachments } = result;
+  const { briefing, attachments, commercialProgress } = result;
   return Response.json(
-    { briefing: { ...toPublicBriefing(briefing), tax_id: briefing.tax_id }, attachments },
+    { briefing: { ...toPublicBriefing(briefing), tax_id: briefing.tax_id }, attachments, commercialProgress },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

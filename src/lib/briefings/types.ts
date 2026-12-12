@@ -12,6 +12,15 @@ export function canEditBriefing(status: BriefingStatus) {
     || status === "IN_REVIEW" || status === "NEEDS_INFORMATION";
 }
 
+export type BriefingCommercialProgress = {
+  proposal_id: string;
+  proposal_number: string;
+  proposal_status: string;
+  deposit_status: string | null;
+  project_id: string | null;
+  project_status: string | null;
+};
+
 export type BriefingRecord = {
   id: string;
   reference_number: string;

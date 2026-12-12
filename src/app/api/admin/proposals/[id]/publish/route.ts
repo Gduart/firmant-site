@@ -27,7 +27,9 @@ export async function POST(request: Request, context: RouteContext) {
     let emailError: string | null = null;
     if (body?.sendEmail) {
       try {
-        const token = publicUrl.split("/proposta/")[1]?.split(/[?#]/)[0];
+        const proposalUrl = new URL(publicUrl);
+        const token = proposalUrl.searchParams.get("token")
+          ?? proposalUrl.pathname.match(/^\/proposta\/([^/]+)$/)?.[1];
         const publicProposal = token ? await getPublicProposal(token, false) : null;
         if (!publicProposal || publicProposal.expired || !publicProposal.snapshot) {
           throw new Error("Não foi possível preparar a versão publicada para envio.");

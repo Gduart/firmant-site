@@ -387,7 +387,7 @@ function MilestoneCheckoutCard({ milestone, index, checkoutUrl, methods, loading
           </label>
           {(method === "CREDIT_CARD" || milestone.due_date) && (
             <label className="workflow-field">
-              <span>CPF ou CNPJ do pagador, se necessário</span>
+              <span>CPF ou CNPJ do pagador (caso ainda não cadastrado)</span>
               <input inputMode="numeric" autoComplete="off" maxLength={18} value={payerDocument} onChange={(event) => setPayerDocument(event.target.value)} />
             </label>
           )}

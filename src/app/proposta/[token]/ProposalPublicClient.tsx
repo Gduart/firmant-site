@@ -149,7 +149,11 @@ export function ProposalPublicClient() {
     return true;
   }
 
-  const cardFields = paymentMethod === "CREDIT_CARD" ? <CardPaymentFields installmentCount={installmentCount} setInstallmentCount={setInstallmentCount} payerDocument={payerDocument} setPayerDocument={setPayerDocument} quote={cardQuote} loading={quoteLoading} error={quoteError} /> : null;
+  const cardFields = paymentMethod === "CREDIT_CARD"
+    ? <CardPaymentFields installmentCount={installmentCount} setInstallmentCount={setInstallmentCount} payerDocument={payerDocument} setPayerDocument={setPayerDocument} quote={cardQuote} loading={quoteLoading} error={quoteError} />
+    : milestones[0]?.due_date && paymentMethod
+      ? <label><span>CPF ou CNPJ do pagador</span><input inputMode="numeric" autoComplete="off" maxLength={18} value={payerDocument} onChange={(e) => setPayerDocument(e.target.value)} /></label>
+      : null;
   const paymentChoices = <PaymentMethodChoices methods={paymentMethods} value={paymentMethod} onChange={(method) => { setPaymentMethod(method); if (method !== result.payment?.payment_method) setCheckoutUrl(""); setError(""); }} />;
 
   return <main className="proposal-public-page"><div className="proposal-public-shell">

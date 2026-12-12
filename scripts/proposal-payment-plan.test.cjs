@@ -82,7 +82,7 @@ test("dated PIX propagates the exact due date to Asaas and reuses the saved link
     },
     "@/lib/proposals/card-installments": {},
   });
-  const input = { milestoneId: "m1", paymentMethod: "PIX", snapshot: {
+  const input = { milestoneId: "m1", paymentMethod: "PIX", customerCpfCnpj: "99999999999", snapshot: {
     proposal: { id: "p1", client_name: "QA", client_email: "qa@example.invalid" },
     milestones: [milestone],
   } };

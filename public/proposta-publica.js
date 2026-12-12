@@ -70,10 +70,10 @@
       if (result.payment?.status === "PAID") return "<h2>Sua decisão</h2><div class=\"result\"><b>Proposta aceita.</b><p>Entrada confirmada. Consulte as demais etapas acima.</p></div>";
       const methods = array(proposal.payment_methods_json);
       const currentMethod = result.payment?.payment_method || methods[0] || "PIX";
-      return `<h2>Sua decisão</h2><div class="result"><b>Proposta aceita.</b><p>Escolha como deseja pagar a entrada.</p><fieldset class="methods"><legend>Forma de pagamento</legend>${methods.map((method) => `<label><input type="radio" name="payment" value="${esc(method)}" ${method === currentMethod ? "checked" : ""}>${paymentName(method)}</label>`).join("")}</fieldset>${methods.includes("CREDIT_CARD") ? `<div id="card-plan" class="card-plan" ${currentMethod === "CREDIT_CARD" ? "" : "hidden"}><label class="field">CPF ou CNPJ do pagador<input id="payer-document" inputmode="numeric" autocomplete="off"></label><label class="field">Parcelamento<select id="installment-count">${Array.from({ length: 12 }, (_, index) => `<option value="${index + 1}">${index + 1}x</option>`).join("")}</select></label><div id="card-quote" class="quote">Calculando taxas atuais do Asaas…</div></div>` : ""}<div id="payment-action">${result.payment?.checkout_url ? `<a class="primary" href="${esc(result.payment.checkout_url)}">Continuar para o pagamento</a>` : `<button id="retry-payment" class="primary">Gerar cobrança segura</button>`}</div></div>`;
+      return `<h2>Sua decisão</h2><div class="result"><b>Proposta aceita.</b><p>Escolha como deseja pagar a entrada.</p><fieldset class="methods"><legend>Forma de pagamento</legend>${methods.map((method) => `<label><input type="radio" name="payment" value="${esc(method)}" ${method === currentMethod ? "checked" : ""}>${paymentName(method)}</label>`).join("")}</fieldset>${result.snapshot.milestones[0]?.due_date || methods.includes("CREDIT_CARD") ? `<label id="payer-document-field" class="field" hidden>CPF ou CNPJ do pagador<input id="payer-document" inputmode="numeric" autocomplete="off" maxlength="18"></label>` : ""}${methods.includes("CREDIT_CARD") ? `<div id="card-plan" class="card-plan" ${currentMethod === "CREDIT_CARD" ? "" : "hidden"}><label class="field">Parcelamento<select id="installment-count">${Array.from({ length: 12 }, (_, index) => `<option value="${index + 1}">${index + 1}x</option>`).join("")}</select></label><div id="card-quote" class="quote">Calculando taxas atuais do Asaas…</div></div>` : ""}<div id="payment-action">${result.payment?.checkout_url ? `<a class="primary" href="${esc(result.payment.checkout_url)}">Continuar para o pagamento</a>` : `<button id="retry-payment" class="primary">Gerar cobrança segura</button>`}</div></div>`;
     }
     const methods = array(proposal.payment_methods_json);
-    return `<h2>Sua decisão</h2><label class="field">Nome completo<input id="signer-name"></label><label class="field">E-mail<input id="signer-email" type="email" value="${esc(proposal.client_email)}"></label><fieldset class="methods"><legend>Forma de pagamento</legend>${methods.map((method) => `<label><input type="radio" name="payment" value="${esc(method)}">${paymentName(method)}</label>`).join("")}</fieldset>${methods.includes("CREDIT_CARD") ? `<div id="card-plan" class="card-plan" hidden><label class="field">CPF ou CNPJ do pagador<input id="payer-document" inputmode="numeric" autocomplete="off"></label><label class="field">Parcelamento<select id="installment-count">${Array.from({ length: 12 }, (_, index) => `<option value="${index + 1}">${index + 1}x</option>`).join("")}</select></label><div id="card-quote" class="quote">Selecione a quantidade de parcelas.</div></div>` : ""}<label class="consent"><input id="consent" type="checkbox"><span>Li e aceito integralmente esta proposta e seus termos.</span></label><p id="form-error" class="alert" hidden></p><button id="accept" class="primary">Aceitar proposta e continuar</button><button id="reject-toggle" class="secondary">Não desejo aprovar</button><div id="reject-box" hidden><label class="field">Motivo (opcional)<textarea id="reason"></textarea></label><button id="reject" class="primary">Registrar recusa</button></div>`;
+    return `<h2>Sua decisão</h2><label class="field">Nome completo<input id="signer-name"></label><label class="field">E-mail<input id="signer-email" type="email" value="${esc(proposal.client_email)}"></label><fieldset class="methods"><legend>Forma de pagamento</legend>${methods.map((method) => `<label><input type="radio" name="payment" value="${esc(method)}">${paymentName(method)}</label>`).join("")}</fieldset>${result.snapshot.milestones[0]?.due_date || methods.includes("CREDIT_CARD") ? `<label id="payer-document-field" class="field" hidden>CPF ou CNPJ do pagador<input id="payer-document" inputmode="numeric" autocomplete="off" maxlength="18"></label>` : ""}${methods.includes("CREDIT_CARD") ? `<div id="card-plan" class="card-plan" hidden><label class="field">Parcelamento<select id="installment-count">${Array.from({ length: 12 }, (_, index) => `<option value="${index + 1}">${index + 1}x</option>`).join("")}</select></label><div id="card-quote" class="quote">Selecione a quantidade de parcelas.</div></div>` : ""}<label class="consent"><input id="consent" type="checkbox"><span>Li e aceito integralmente esta proposta e seus termos.</span></label><p id="form-error" class="alert" hidden></p><button id="accept" class="primary">Aceitar proposta e continuar</button><button id="reject-toggle" class="secondary">Não desejo aprovar</button><div id="reject-box" hidden><label class="field">Motivo (opcional)<textarea id="reason"></textarea></label><button id="reject" class="primary">Registrar recusa</button></div>`;
   }
 
   function bindActions() {
@@ -84,6 +84,7 @@
     document.querySelectorAll('input[name="payment"]').forEach((input) => input.addEventListener("change", () => {
       const cardPlan = document.querySelector("#card-plan");
       if (cardPlan) cardPlan.hidden = input.value !== "CREDIT_CARD";
+      updatePayerDocumentField(input.value);
       if (input.value === "CREDIT_CARD") void loadCardQuote();
       if (result.acceptance?.decision === "ACCEPTED" && input.value !== result.payment?.payment_method) {
         const action = document.querySelector("#payment-action");
@@ -91,7 +92,13 @@
       }
     }));
     document.querySelector("#installment-count")?.addEventListener("change", loadCardQuote);
+    updatePayerDocumentField(document.querySelector('input[name="payment"]:checked')?.value);
     if (result.acceptance?.decision === "ACCEPTED" && result.payment?.payment_method === "CREDIT_CARD") void loadCardQuote();
+  }
+
+  function updatePayerDocumentField(method) {
+    const field = document.querySelector("#payer-document-field");
+    if (field) field.hidden = !method || (method !== "CREDIT_CARD" && !result.snapshot.milestones[0]?.due_date);
   }
 
   async function loadCardQuote() {

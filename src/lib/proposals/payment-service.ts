@@ -94,8 +94,8 @@ async function buildMilestoneCheckout(input: CheckoutInput, markUncertain: () =>
   const briefing = input.snapshot.briefing ?? {};
   const baseAmount = milestone.amount_cents / 100;
   const customerCpfCnpj = optionalDigits(input.customerCpfCnpj) ?? optionalDigits(briefing.tax_id) ?? existingOrder?.customerCpfCnpj ?? undefined;
-  if (installmentCount && !customerCpfCnpj) {
-    throw new Error("Informe o CPF ou CNPJ do cliente para gerar o parcelamento.");
+  if ((installmentCount || milestone.due_date) && ![11, 14].includes(customerCpfCnpj?.length ?? 0)) {
+    throw new Error("Informe o CPF ou CNPJ do pagador para gerar a fatura do Asaas.");
   }
   const cardQuote = installmentCount
     ? await quoteProposalCardPayment(baseAmount, installmentCount)

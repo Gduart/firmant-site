@@ -14,6 +14,7 @@ export type PaymentMilestoneInput = {
   percentageBasisPoints?: number | null;
   amountCents: number;
   dueTrigger?: string;
+  dueDate?: string | null;
 };
 
 export type ProposalEditorInput = {
@@ -89,6 +90,7 @@ export type ProposalMilestoneRecord = {
   order_id: string | null;
   status: string;
   due_trigger: string | null;
+  due_date?: string | null;
   created_at: string;
   updated_at: string;
   paid_at: string | null;
@@ -98,6 +100,13 @@ export type ProposalMilestoneRecord = {
   asaas_checkout_id?: string | null;
   asaas_payment_id?: string | null;
   checkout_expired?: boolean;
+};
+
+export type PublicMilestonePayment = {
+  milestone_id: string;
+  checkout_url: string | null;
+  status: string | null;
+  payment_method: string | null;
 };
 
 export type ProposalSnapshot = {

@@ -26,7 +26,7 @@ export function isProposalCheckoutExpired(input: {
 }
 
 export function canReuseProposalCheckout(order: OrderRecord, paymentMethod: CheckoutPaymentMethod) {
-  return Boolean(order.checkoutUrl) && !isProposalCheckoutExpired({
+  return order.paymentMethodPreference === paymentMethod && Boolean(order.checkoutUrl) && !isProposalCheckoutExpired({
     status: order.status,
     createdAt: order.createdAt,
     paymentMethod,

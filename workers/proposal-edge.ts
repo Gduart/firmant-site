@@ -56,14 +56,14 @@ async function serveProposal(env: Env, context: Context, token: string) {
   ).bind(link.proposal_version_id).first<{ id: string; snapshot_json: string; content_hash: string; terms_version: string }>();
   if (!version) return json({ error: "Proposta não encontrada." }, 404);
 
-  const [acceptance, proposal, payment, project, mediaResult] = await Promise.all([
-    env.FIRMANT_DB.prepare("SELECT decision, accepted_at FROM proposal_acceptances WHERE proposal_version_id = ? LIMIT 1").bind(version.id).first(),
+  const [acceptance, proposal, payments, project, mediaResult] = await Promise.all([
+    env.FIRMANT_DB.prepare("SELECT decision, accepted_at FROM proposal_acceptances WHERE proposal_version_id = ? LIMIT 1").bind(version.id).first<{ decision: string; accepted_at: string }>(),
     env.FIRMANT_DB.prepare("SELECT status FROM proposals WHERE id = ?").bind(link.proposal_id).first<{ status: string }>(),
     env.FIRMANT_DB.prepare(`SELECT pm.id AS milestone_id, o.checkoutUrl AS checkout_url, pm.order_id,
       pm.status, pm.payment_method, o.status AS order_status, o.createdAt AS order_created_at,
       o.asaasCheckoutId AS asaas_checkout_id, o.asaasPaymentId AS asaas_payment_id
       FROM proposal_payment_milestones pm LEFT JOIN orders o ON o.id = pm.order_id
-      WHERE pm.proposal_id = ? ORDER BY pm.position LIMIT 1`).bind(link.proposal_id).first(),
+      WHERE pm.proposal_id = ? ORDER BY pm.position`).bind(link.proposal_id).all<EdgePayment>(),
     env.FIRMANT_DB.prepare("SELECT id, project_number, status FROM projects WHERE proposal_id = ? LIMIT 1").bind(link.proposal_id).first(),
     env.FIRMANT_DB.prepare(`SELECT a.id, a.title, a.asset_type AS assetType, a.status, av.version_number AS versionNumber,
       av.caption, av.mime_type AS mimeType, av.size_bytes AS sizeBytes
@@ -72,8 +72,10 @@ async function serveProposal(env: Env, context: Context, token: string) {
       ORDER BY a.updated_at DESC`).bind(link.proposal_id).all(),
   ]);
 
-  const checkoutExpired = isEdgeCheckoutExpired(payment as EdgePayment | null);
-  const publicPayment = payment ? { ...payment, checkout_expired: checkoutExpired, checkout_url: checkoutExpired ? null : (payment as { checkout_url?: string | null }).checkout_url } : null;
+  const publicPayments = payments.results.map((payment) => {
+    const expired = isEdgeCheckoutExpired(payment);
+    return { ...payment, checkout_expired: expired, checkout_url: expired ? null : payment.checkout_url };
+  });
   const now = new Date().toISOString();
   context.waitUntil(Promise.all([
     env.FIRMANT_DB.prepare("UPDATE proposal_access_links SET view_count = view_count + 1, first_viewed_at = COALESCE(first_viewed_at, ?), last_viewed_at = ? WHERE id = ?").bind(now, now, link.id).run(),
@@ -86,7 +88,8 @@ async function serveProposal(env: Env, context: Context, token: string) {
     snapshot: JSON.parse(version.snapshot_json),
     acceptance: acceptance ?? null,
     currentStatus: proposal?.status ?? "SENT",
-    payment: publicPayment,
+    payment: publicPayments[0] ?? null,
+    payments: acceptance?.decision === "ACCEPTED" ? publicPayments : [],
     project: project ?? null,
     media: mediaResult.results,
   });

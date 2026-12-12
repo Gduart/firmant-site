@@ -44,7 +44,11 @@
         <article class="card"><span class="number">05</span><h2>Condições</h2><h3>Licença e uso</h3><p>${esc(proposal.license_terms)}</p><h3>Cancelamento</h3><p>${esc(proposal.cancellation_terms)}</p></article>
         ${media.length ? mediaSection(media) : workflowSection(accepted)}
       </section><aside class="side">
-        <section class="card"><span class="number">PAGAMENTO</span><h2>Etapas</h2>${milestones.map((item) => `<div class="payment-row"><div><b>${esc(item.label)}</b><small>${esc(item.due_trigger)}</small></div><b>${money(item.amount_cents)}</b></div>`).join("")}</section>
+        <section class="card"><span class="number">PAGAMENTO</span><h2>Etapas</h2>${milestones.map((item) => {
+          const payment = accepted ? result.payments?.find((entry) => entry.milestone_id === item.id) : null;
+          const due = item.due_date ? `Vence em ${item.due_date.split("-").reverse().join("/")}` : "";
+          return `<div class="payment-row"><div><b>${esc(item.label)}</b><small>${esc([due, item.due_trigger].filter(Boolean).join(" · "))}</small>${payment?.status === "PAID" ? "<small>Pago</small>" : payment?.checkout_url ? `<a href="${esc(payment.checkout_url)}">Abrir cobrança</a>` : ""}</div><b>${money(item.amount_cents)}</b></div>`;
+        }).join("")}</section>
         <section id="decision" class="card">${decisionSection(proposal)}</section>
       </aside></div><footer class="footer"><b>FIRMANT</b><span>Comunicação, criação e tecnologia com processo claro.</span></footer>
     </div>`;
@@ -56,13 +60,14 @@
   }
 
   function workflowSection(accepted) {
-    return `<article class="card"><span class="number">06</span><h2>Como funciona a aprovação das mídias</h2><ol class="steps"><li><b>Aceite da proposta</b><span>${accepted ? "Concluído." : "Formaliza o escopo e o investimento."}</span></li><li><b>Entrada fixa de 50%</b><span>A produção é liberada após a confirmação.</span></li><li><b>Produção das mídias</b><span>Imagens, carrosséis ou vídeos conforme o escopo.</span></li><li><b>Revisão em portal privado</b><span>Comentários e aprovação de cada versão.</span></li><li><b>Entrega final</b><span>As mídias aprovadas passam a aparecer nesta proposta.</span></li></ol></article>`;
+    return `<article class="card"><span class="number">06</span><h2>Como funciona a aprovação das mídias</h2><ol class="steps"><li><b>Aceite da proposta</b><span>${accepted ? "Concluído." : "Formaliza o escopo e o investimento."}</span></li><li><b>Pagamento da entrada</b><span>A produção é liberada após a confirmação.</span></li><li><b>Produção das mídias</b><span>Imagens, carrosséis ou vídeos conforme o escopo.</span></li><li><b>Revisão em portal privado</b><span>Comentários e aprovação de cada versão.</span></li><li><b>Entrega final</b><span>As mídias aprovadas passam a aparecer nesta proposta.</span></li></ol></article>`;
   }
 
   function decisionSection(proposal) {
     const decision = result.acceptance?.decision;
     if (decision === "REJECTED") return `<h2>Sua decisão</h2><div class="result"><b>Recusa registrada.</b><p>A FIRMANT recebeu sua decisão.</p></div>`;
     if (decision === "ACCEPTED") {
+      if (result.payment?.status === "PAID") return "<h2>Sua decisão</h2><div class=\"result\"><b>Proposta aceita.</b><p>Entrada confirmada. Consulte as demais etapas acima.</p></div>";
       const methods = array(proposal.payment_methods_json);
       const currentMethod = result.payment?.payment_method || methods[0] || "PIX";
       return `<h2>Sua decisão</h2><div class="result"><b>Proposta aceita.</b><p>Escolha como deseja pagar a entrada.</p><fieldset class="methods"><legend>Forma de pagamento</legend>${methods.map((method) => `<label><input type="radio" name="payment" value="${esc(method)}" ${method === currentMethod ? "checked" : ""}>${paymentName(method)}</label>`).join("")}</fieldset>${methods.includes("CREDIT_CARD") ? `<div id="card-plan" class="card-plan" ${currentMethod === "CREDIT_CARD" ? "" : "hidden"}><label class="field">CPF ou CNPJ do pagador<input id="payer-document" inputmode="numeric" autocomplete="off"></label><label class="field">Parcelamento<select id="installment-count">${Array.from({ length: 12 }, (_, index) => `<option value="${index + 1}">${index + 1}x</option>`).join("")}</select></label><div id="card-quote" class="quote">Calculando taxas atuais do Asaas…</div></div>` : ""}<div id="payment-action">${result.payment?.checkout_url ? `<a class="primary" href="${esc(result.payment.checkout_url)}">Continuar para o pagamento</a>` : `<button id="retry-payment" class="primary">Gerar cobrança segura</button>`}</div></div>`;

@@ -24,6 +24,7 @@ import type {
   ProposalSnapshot,
 } from "@/lib/proposals/types";
 import { isProposalCheckoutExpired } from "@/lib/proposals/payment-status";
+import { defaultPaymentPlan, normalizePaymentPlan, paymentToday } from "@/lib/proposals/payment-plan";
 
 type ProposalVersionRecord = {
   id: string;
@@ -123,10 +124,7 @@ export async function createProposalFromBriefing(input: {
     unit: "projeto",
     unitPriceCents: 0,
   }], now);
-  await insertMilestones(id, [
-    { type: "DEPOSIT", label: "Entrada de 50% para iniciar o projeto", percentageBasisPoints: 5000, amountCents: 0, dueTrigger: "Após o aceite da proposta" },
-    { type: "BALANCE", label: "Saldo final de 50%", percentageBasisPoints: 5000, amountCents: 0, dueTrigger: "Após a aprovação, antes da entrega final" },
-  ], now);
+  await insertMilestones(id, defaultPaymentPlan, now);
   await recordAuditEvent({
     entityType: "PROPOSAL",
     entityId: id,
@@ -375,7 +373,7 @@ export async function updateProposal(id: string, input: ProposalEditorInput) {
   const now = workflowNow();
   const normalizedItems = normalizeItems(input.items);
   const totalCents = normalizedItems.reduce((sum, item) => sum + item.totalCents, 0);
-  const milestones = normalizeMilestones(totalCents);
+  const milestones = normalizePaymentPlan(input.milestones, totalCents);
 
   await workflowRun(
     `UPDATE proposals SET
@@ -406,8 +404,12 @@ export async function publishProposal(input: { proposalId: string; createdBy: st
   if (details.proposal.status !== "DRAFT") throw new Error("Somente uma versão em rascunho pode ser publicada.");
   if (details.proposal.total_cents <= 0) throw new Error("Informe o investimento da proposta.");
   if (details.items.length === 0) throw new Error("Adicione ao menos um item à proposta.");
-  if (details.milestones.reduce((sum, item) => sum + item.amount_cents, 0) !== details.proposal.total_cents) {
+  if (details.milestones.some((item) => item.amount_cents <= 0)
+    || details.milestones.reduce((sum, item) => sum + item.amount_cents, 0) !== details.proposal.total_cents) {
     throw new Error("A soma das etapas de pagamento deve ser igual ao valor da proposta.");
+  }
+  if (details.milestones.some((item) => item.due_date && item.due_date < paymentToday())) {
+    throw new Error("Atualize os vencimentos que já passaram antes de publicar.");
   }
 
   const now = workflowNow();
@@ -506,19 +508,19 @@ export async function getPublicProposal(token: string, markViewed = true) {
     [link.proposal_version_id],
   );
   if (!version) return null;
-  const [acceptance, currentProposal, payment, project, media] = await Promise.all([
+  const [acceptance, currentProposal, payments, project, media] = await Promise.all([
     workflowFirst<{ decision: string; accepted_at: string }>(
       "SELECT decision, accepted_at FROM proposal_acceptances WHERE proposal_version_id = ? LIMIT 1",
       [version.id],
     ),
     workflowFirst<{ status: string }>("SELECT status FROM proposals WHERE id = ?", [link.proposal_id]),
-    workflowFirst<{ milestone_id: string; checkout_url: string | null; order_id: string | null; status: string | null; payment_method: string | null; order_status: string | null; order_created_at: string | null; asaas_checkout_id: string | null; asaas_payment_id: string | null }>(
+    workflowAll<{ milestone_id: string; checkout_url: string | null; order_id: string | null; status: string | null; payment_method: string | null; order_status: string | null; order_created_at: string | null; asaas_checkout_id: string | null; asaas_payment_id: string | null }>(
       `SELECT pm.id AS milestone_id, o.checkoutUrl AS checkout_url, pm.order_id, pm.status,
         pm.payment_method, o.status AS order_status, o.createdAt AS order_created_at,
         o.asaasCheckoutId AS asaas_checkout_id, o.asaasPaymentId AS asaas_payment_id
        FROM proposal_payment_milestones pm
        LEFT JOIN orders o ON o.id = pm.order_id
-       WHERE pm.proposal_id = ? ORDER BY pm.position LIMIT 1`,
+       WHERE pm.proposal_id = ? ORDER BY pm.position`,
       [link.proposal_id],
     ),
     workflowFirst<{ id: string; project_number: string; status: string }>(
@@ -547,6 +549,17 @@ export async function getPublicProposal(token: string, markViewed = true) {
       [now, link.proposal_id],
     );
   }
+  const publicPayments = payments.map((payment) => {
+    const checkoutExpired = isProposalCheckoutExpired({
+      status: payment.order_status,
+      createdAt: payment.order_created_at,
+      paymentMethod: payment.payment_method,
+      checkoutUrl: payment.checkout_url,
+      asaasCheckoutId: payment.asaas_checkout_id,
+      asaasPaymentId: payment.asaas_payment_id,
+    });
+    return { ...payment, checkout_expired: checkoutExpired, checkout_url: checkoutExpired ? null : payment.checkout_url };
+  });
   return {
     expired: false as const,
     link,
@@ -554,17 +567,8 @@ export async function getPublicProposal(token: string, markViewed = true) {
     snapshot: JSON.parse(version.snapshot_json) as ProposalSnapshot,
     acceptance: acceptance ?? null,
     currentStatus: currentProposal?.status ?? "SENT",
-    payment: payment ? (() => {
-      const checkoutExpired = isProposalCheckoutExpired({
-        status: payment.order_status,
-        createdAt: payment.order_created_at,
-        paymentMethod: payment.payment_method,
-        checkoutUrl: payment.checkout_url,
-        asaasCheckoutId: payment.asaas_checkout_id,
-        asaasPaymentId: payment.asaas_payment_id,
-      });
-      return { ...payment, checkout_expired: checkoutExpired, checkout_url: checkoutExpired ? null : payment.checkout_url };
-    })() : null,
+    payment: publicPayments[0] ?? null,
+    payments: acceptance?.decision === "ACCEPTED" ? publicPayments : [],
     project: project ?? null,
     media: media.map((asset) => ({ id: asset.id, title: asset.title, assetType: asset.asset_type, status: asset.status, versionNumber: asset.version_number, caption: asset.caption, mimeType: asset.mime_type, sizeBytes: asset.size_bytes } satisfies PublicProposalAsset)),
   };
@@ -697,6 +701,19 @@ export async function getProposalMilestone(id: string) {
   );
 }
 
+export async function claimProposalMilestoneCheckout(id: string) {
+  const claimed = await workflowFirst<{ milestone_id: string }>(
+    `INSERT INTO proposal_payment_claims (milestone_id, claimed_at) VALUES (?, ?)
+     ON CONFLICT DO NOTHING RETURNING milestone_id`,
+    [id, workflowNow()],
+  );
+  if (!claimed) throw new Error("Já há uma geração em andamento ou pendente de conferência para esta etapa.");
+}
+
+export async function releaseProposalMilestoneCheckout(id: string) {
+  await workflowRun("DELETE FROM proposal_payment_claims WHERE milestone_id = ?", [id]);
+}
+
 export async function attachOrderToMilestone(input: {
   milestoneId: string;
   orderId: string;
@@ -760,10 +777,15 @@ export async function syncMilestoneFromOrder(orderId: string, orderStatus: strin
       [milestone.proposal_id],
     );
     if (project) {
-      const nextProjectStatus = milestone.milestone_type === "BALANCE"
-        ? (project.status === "APPROVED" || project.status === "AWAITING_BALANCE" ? "READY_FOR_DELIVERY" : project.status)
-        : (project.status === "AWAITING_DEPOSIT" ? "IN_PRODUCTION" : project.status);
-      await workflowRun("UPDATE projects SET status = ?, updated_at = ? WHERE id = ?", [nextProjectStatus, now, project.id]);
+      await workflowRun(
+        `UPDATE projects SET status = CASE
+          WHEN status = 'AWAITING_DEPOSIT' AND ? = 0 THEN 'IN_PRODUCTION'
+          WHEN status IN ('APPROVED','AWAITING_BALANCE') AND NOT EXISTS (
+            SELECT 1 FROM proposal_payment_milestones WHERE proposal_id = ? AND status <> 'PAID'
+          ) THEN 'READY_FOR_DELIVERY'
+          ELSE status END, updated_at = ? WHERE id = ?`,
+        [milestone.position, milestone.proposal_id, now, project.id],
+      );
     }
   }
   return getProposalMilestone(milestone.id);
@@ -859,12 +881,12 @@ async function insertMilestones(proposalId: string, milestones: PaymentMilestone
       `INSERT INTO proposal_payment_milestones (
         id, proposal_id, position, milestone_type, label,
         percentage_basis_points, amount_cents, payment_method, order_id,
-        status, due_trigger, created_at, updated_at, paid_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'PENDING', ?, ?, ?, NULL)`,
+        status, due_trigger, due_date, created_at, updated_at, paid_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'PENDING', ?, ?, ?, ?, NULL)`,
       [
         crypto.randomUUID(), proposalId, position, item.type, item.label.trim(),
         item.percentageBasisPoints ?? null, item.amountCents,
-        clean(item.dueTrigger), now, now,
+        clean(item.dueTrigger), item.dueDate ?? null, now, now,
       ],
     );
   }
@@ -905,26 +927,6 @@ function normalizeItems(items: ProposalItemInput[]) {
     const unitPriceCents = Math.max(0, Math.round(Number(item.unitPriceCents) || 0));
     return { ...item, quantity, unitPriceCents, totalCents: Math.round(quantity * unitPriceCents) };
   });
-}
-
-function normalizeMilestones(totalCents: number): PaymentMilestoneInput[] {
-  const depositCents = Math.floor(totalCents / 2);
-  return [
-    {
-      type: "DEPOSIT",
-      label: "Entrada de 50% para iniciar o projeto",
-      percentageBasisPoints: 5000,
-      amountCents: depositCents,
-      dueTrigger: "Após o aceite da proposta",
-    },
-    {
-      type: "BALANCE",
-      label: "Saldo final de 50%",
-      percentageBasisPoints: 5000,
-      amountCents: totalCents - depositCents,
-      dueTrigger: "Após a aprovação, antes da entrega final",
-    },
-  ];
 }
 
 function validateEditorInput(input: ProposalEditorInput) {

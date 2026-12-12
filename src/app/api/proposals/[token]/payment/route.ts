@@ -14,6 +14,6 @@ export async function POST(request: Request, context: RouteContext) {
     const allowedMethods = JSON.parse(result.snapshot.proposal.payment_methods_json) as string[];
     if (!milestoneId || !["PIX", "CREDIT_CARD", "BOLETO"].includes(paymentMethod) || !allowedMethods.includes(paymentMethod)) throw new Error("Etapa ou forma de pagamento não encontrada.");
     const requestedInstallments = body?.installmentCount;
-    return Response.json(await createProposalMilestoneCheckout({ milestoneId, paymentMethod, snapshot: result.snapshot, installmentCount: paymentMethod === "CREDIT_CARD" && requestedInstallments != null ? Number(requestedInstallments) : undefined, customerCpfCnpj: paymentMethod === "CREDIT_CARD" ? String(body?.payerDocument ?? "") : undefined, forceNew: body?.regenerate === true }));
+    return Response.json(await createProposalMilestoneCheckout({ milestoneId, paymentMethod, snapshot: result.snapshot, installmentCount: paymentMethod === "CREDIT_CARD" && requestedInstallments != null ? Number(requestedInstallments) : undefined, customerCpfCnpj: typeof body?.payerDocument === "string" ? body.payerDocument : undefined, forceNew: body?.regenerate === true && result.payment?.checkout_expired === true }));
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Falha ao gerar pagamento." }, { status: 400 }); }
 }

@@ -187,8 +187,14 @@ export async function decideReview(input: { token: string; decision: "APPROVED" 
       [review.project.id, review.asset.id],
     );
     await workflowRun(
-      "UPDATE projects SET status = ?, updated_at = ? WHERE id = ?",
-      [(remaining?.count ?? 0) === 0 ? "APPROVED" : "WAITING_CLIENT", now, review.project.id],
+      `UPDATE projects SET status = CASE
+        WHEN ? > 0 THEN 'WAITING_CLIENT'
+        WHEN NOT EXISTS (SELECT 1 FROM proposal_payment_milestones
+                         WHERE proposal_id = projects.proposal_id AND status <> 'PAID')
+          AND EXISTS (SELECT 1 FROM proposal_payment_milestones WHERE proposal_id = projects.proposal_id)
+          THEN 'READY_FOR_DELIVERY'
+        ELSE 'APPROVED' END, updated_at = ? WHERE id = ?`,
+      [remaining?.count ?? 0, now, review.project.id],
     );
   } else {
     const feedback = input.feedback.filter((item) => item.body.trim());

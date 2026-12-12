@@ -416,7 +416,7 @@ function BriefingCommercialSteps({ briefingStatus, progress, editing, openingPro
         </li>
         <li className={depositPaid ? "is-complete" : ""}>
           <strong>3. Aceite e entrada</strong>
-          <span>{depositPaid ? "Entrada de 50% confirmada" : accepted ? "Aguardando entrada de 50%" : "Aguardando o aceite da proposta"}</span>
+          <span>{depositPaid ? "Entrada confirmada" : accepted ? "Aguardando pagamento da entrada" : "Aguardando o aceite da proposta"}</span>
         </li>
         <li className={materialsApproved ? "is-complete" : ""}>
           <strong>4. Material e aprovação</strong>

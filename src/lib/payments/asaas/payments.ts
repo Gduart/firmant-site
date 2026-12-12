@@ -6,7 +6,7 @@ import type {
 
 export type AsaasDirectPaymentRequest = {
   customer: string;
-  billingType: "CREDIT_CARD";
+  billingType: "CREDIT_CARD" | "PIX" | "BOLETO";
   value?: number;
   dueDate: string;
   description: string;

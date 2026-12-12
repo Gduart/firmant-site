@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { defaultPaymentPlan, MAX_PAYMENT_STAGES, paymentDateLabel, paymentStageAmounts } from "@/lib/proposals/payment-plan";
+import type { PaymentMilestoneInput } from "@/lib/proposals/types";
 
 type ProposalRow = {
   id: string;
@@ -21,7 +23,7 @@ type ProposalRow = {
 };
 
 type Item = { id?: string; name: string; description: string; quantity: number; unit: string; unit_price_cents: number };
-type Milestone = { id?: string; milestone_type: "FULL" | "DEPOSIT" | "PROGRESS" | "BALANCE" | "ADDITIONAL"; label: string; percentage_basis_points: number | null; amount_cents: number; due_trigger: string; status?: string; payment_method?: string | null; order_id?: string | null; checkout_url?: string | null; paid_at?: string | null; order_status?: string | null; order_created_at?: string | null; checkout_expired?: boolean };
+type Milestone = { id?: string; milestone_type: PaymentMilestoneInput["type"]; label: string; percentage_basis_points: number | null; amount_cents: number; due_trigger: string | null; due_date?: string | null; status?: string; payment_method?: string | null; order_id?: string | null; checkout_url?: string | null; paid_at?: string | null; order_status?: string | null; order_created_at?: string | null; checkout_expired?: boolean };
 type PaymentHistory = { id: string; milestone_id: string; milestone_label: string; order_id: string; checkout_url: string | null; order_status: string; reason: string; replaced_at: string };
 type ProposalDetails = {
   proposal: ProposalRow & {
@@ -161,7 +163,10 @@ export function ProposalAdminClient({ mode, id, briefingId }: { mode: "list" | "
           cancellationTerms: p.cancellation_terms, paymentMethods: p.paymentMethods,
           validityDays: p.validity_days,
           items: details.items.map((item) => ({ name: item.name, description: item.description, quantity: item.quantity, unit: item.unit, unitPriceCents: item.unit_price_cents })),
-          milestones: fixedPaymentMilestones(details.items.reduce((sum, item) => sum + Math.round(item.quantity * item.unit_price_cents), 0)),
+          milestones: details.milestones.map((stage) => ({
+            type: stage.milestone_type, label: stage.label, percentageBasisPoints: stage.percentage_basis_points,
+            dueDate: stage.due_date, dueTrigger: stage.due_trigger ?? undefined, amountCents: stage.amount_cents,
+          })),
         }),
       });
       const data = await response.json();
@@ -196,19 +201,19 @@ export function ProposalAdminClient({ mode, id, briefingId }: { mode: "list" | "
     finally { setLoading(false); }
   }
 
-  async function createMilestoneCheckout(milestone: Milestone, regenerate = false) {
+  async function createMilestoneCheckout(milestone: Milestone, regenerate = false, selectedMethod?: string, payerDocument?: string) {
     if (!activeProposalId || !milestone.id || !details) return;
-    const paymentMethod = milestone.payment_method || details.proposal.paymentMethods[0];
+    const paymentMethod = selectedMethod || milestone.payment_method || details.proposal.paymentMethods[0];
     if (!paymentMethod) { setError("Defina uma forma de pagamento na proposta."); return; }
     if (regenerate && !window.confirm("Gerar uma nova cobrança? O link anterior continuará apenas no histórico e não deverá mais ser enviado ao cliente.")) return;
     setLoading(true); setError("");
     try {
-      const response = await fetch(`/api/admin/proposals/${activeProposalId}/milestones/${milestone.id}/checkout`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ paymentMethod, regenerate }) });
+      const response = await fetch(`/api/admin/proposals/${activeProposalId}/milestones/${milestone.id}/checkout`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ paymentMethod, regenerate, payerDocument }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? "Falha ao gerar cobrança.");
       setMilestoneUrls((current) => ({ ...current, [milestone.id as string]: data.checkoutUrl }));
       setMessage(data.reused ? "Link de pagamento existente recuperado." : data.replaced ? "Nova cobrança criada. O link anterior foi preservado no histórico." : "Nova cobrança Asaas criada.");
-      await load(false, { q, status });
+      await load(false, { q, status }, activeProposalId);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Falha ao gerar cobrança."); }
     finally { setLoading(false); }
   }
@@ -278,10 +283,10 @@ export function ProposalAdminClient({ mode, id, briefingId }: { mode: "list" | "
 }
 
 function ProposalTable({ rows, onOpen, loading }: { rows: ProposalRow[]; onOpen: (id: string) => Promise<void>; loading: boolean }) {
-  return <section className="commercial-admin-card"><h2>Propostas comerciais</h2><div className="commercial-admin-table-wrap"><table><thead><tr><th>Número</th><th>Cliente</th><th>Projeto</th><th>Valor</th><th>Proposta</th><th>Link do cliente</th><th>Entrada de 50%</th><th>Versão</th><th>Ação</th></tr></thead><tbody>{rows.map((row) => { const payment = row.deposit_checkout_expired ? { label: "Cobrança expirada", tone: "danger" } : paymentStatusInfo(row.deposit_status); const access = accessLinkStatus(row.link_active, row.link_expires_at); return <tr key={row.id}><td>{row.proposal_number}</td><td><strong>{row.client_name}</strong><br /><small>{row.client_email}</small></td><td>{row.project_name}</td><td>{money(row.total_cents)}</td><td><span className={`workflow-status workflow-status-${row.status.toLowerCase()}`}>{proposalStatusLabel(row.status)}</span></td><td><span className={`payment-status payment-status-${access.tone}`}>{access.label}</span></td><td><span className={`payment-status payment-status-${payment.tone}`}>{row.status === "ACCEPTED" ? payment.label : "Ainda não exigida"}</span></td><td>v{row.current_version || "rascunho"}</td><td><div className="commercial-admin-actions"><button type="button" disabled={loading} onClick={() => void onOpen(row.id)}>Abrir</button></div></td></tr>; })}{!rows.length && <tr><td colSpan={9}>Nenhuma proposta encontrada.</td></tr>}</tbody></table></div></section>;
+  return <section className="commercial-admin-card"><h2>Propostas comerciais</h2><div className="commercial-admin-table-wrap"><table><thead><tr><th>Número</th><th>Cliente</th><th>Projeto</th><th>Valor</th><th>Proposta</th><th>Link do cliente</th><th>Entrada</th><th>Versão</th><th>Ação</th></tr></thead><tbody>{rows.map((row) => { const payment = row.deposit_checkout_expired ? { label: "Cobrança expirada", tone: "danger" } : paymentStatusInfo(row.deposit_status); const access = accessLinkStatus(row.link_active, row.link_expires_at); return <tr key={row.id}><td>{row.proposal_number}</td><td><strong>{row.client_name}</strong><br /><small>{row.client_email}</small></td><td>{row.project_name}</td><td>{money(row.total_cents)}</td><td><span className={`workflow-status workflow-status-${row.status.toLowerCase()}`}>{proposalStatusLabel(row.status)}</span></td><td><span className={`payment-status payment-status-${access.tone}`}>{access.label}</span></td><td><span className={`payment-status payment-status-${payment.tone}`}>{row.status === "ACCEPTED" ? payment.label : "Ainda não exigida"}</span></td><td>v{row.current_version || "rascunho"}</td><td><div className="commercial-admin-actions"><button type="button" disabled={loading} onClick={() => void onOpen(row.id)}>Abrir</button></div></td></tr>; })}{!rows.length && <tr><td colSpan={9}>Nenhuma proposta encontrada.</td></tr>}</tbody></table></div></section>;
 }
 
-function ProposalEditor(props: { details: ProposalDetails; updateProposal: (patch: Partial<ProposalDetails["proposal"]>) => void; updateItem: (index: number, patch: Partial<Item>) => void; setDetails: React.Dispatch<React.SetStateAction<ProposalDetails | null>>; save: () => Promise<boolean>; publish: (sendEmail?: boolean) => Promise<void>; startRevision: () => Promise<void>; createMilestoneCheckout: (milestone: Milestone, regenerate?: boolean) => Promise<void>; setAccessLinkActive: (active: boolean) => Promise<void>; rotateAccessLink: () => Promise<void>; milestoneUrls: Record<string, string>; loading: boolean; setMessage: (value: string) => void }) {
+function ProposalEditor(props: { details: ProposalDetails; updateProposal: (patch: Partial<ProposalDetails["proposal"]>) => void; updateItem: (index: number, patch: Partial<Item>) => void; setDetails: React.Dispatch<React.SetStateAction<ProposalDetails | null>>; save: () => Promise<boolean>; publish: (sendEmail?: boolean) => Promise<void>; startRevision: () => Promise<void>; createMilestoneCheckout: (milestone: Milestone, regenerate?: boolean, selectedMethod?: string, payerDocument?: string) => Promise<void>; setAccessLinkActive: (active: boolean) => Promise<void>; rotateAccessLink: () => Promise<void>; milestoneUrls: Record<string, string>; loading: boolean; setMessage: (value: string) => void }) {
   const { details, updateProposal, updateItem, setDetails } = props;
   const p = details.proposal; const editable = p.status === "DRAFT";
   const totalCents = details.items.reduce((sum, item) => sum + Math.round(item.quantity * item.unit_price_cents), 0);
@@ -293,8 +298,8 @@ function ProposalEditor(props: { details: ProposalDetails; updateProposal: (patc
     <h3>Itens e investimento</h3>{details.items.map((item, index) => <div className="proposal-line-item" key={item.id ?? index}><input placeholder="Item" value={item.name} onChange={(e) => updateItem(index, { name: e.target.value })} /><input placeholder="Descrição" value={item.description} onChange={(e) => updateItem(index, { description: e.target.value })} /><input aria-label="Quantidade" type="number" min="0.01" step="0.01" value={item.quantity} onChange={(e) => updateItem(index, { quantity: Number(e.target.value) })} /><input aria-label="Unidade" value={item.unit} onChange={(e) => updateItem(index, { unit: e.target.value })} /><input aria-label="Valor unitário" type="number" min="0" step="0.01" value={(item.unit_price_cents / 100).toFixed(2)} onChange={(e) => updateItem(index, { unit_price_cents: Math.round(Number(e.target.value) * 100) })} /><button type="button" onClick={() => setDetails((value) => value ? { ...value, items: value.items.filter((_, i) => i !== index) } : value)}>Remover</button></div>)}<button type="button" onClick={addItem}>Adicionar item</button>
     <div className="workflow-field-grid proposal-terms-grid"><label className="workflow-field"><span>Incluído (uma linha por item)</span><textarea rows={7} value={p.included.join("\n")} onChange={(e) => updateProposal({ included: e.target.value.split("\n") })} /></label><label className="workflow-field"><span>Não incluído</span><textarea rows={7} value={p.excluded.join("\n")} onChange={(e) => updateProposal({ excluded: e.target.value.split("\n") })} /></label><label className="workflow-field"><span>Revisões incluídas</span><input type="number" min="0" value={p.revisions_included} onChange={(e) => updateProposal({ revisions_included: Number(e.target.value) })} /></label><label className="workflow-field"><span>Prazo estimado</span><input value={p.estimated_deadline ?? ""} onChange={(e) => updateProposal({ estimated_deadline: e.target.value })} /></label><label className="workflow-field workflow-field-wide"><span>Definição de revisão</span><textarea value={p.revision_definition} onChange={(e) => updateProposal({ revision_definition: e.target.value })} /></label><label className="workflow-field workflow-field-wide"><span>Licença e uso</span><textarea value={p.license_terms} onChange={(e) => updateProposal({ license_terms: e.target.value })} /></label><label className="workflow-field workflow-field-wide"><span>Cancelamento</span><textarea value={p.cancellation_terms} onChange={(e) => updateProposal({ cancellation_terms: e.target.value })} /></label></div>
     <fieldset className="workflow-options"><legend>Formas de pagamento</legend><div>{[["PIX", "Pix"], ["CREDIT_CARD", "Cartão"], ["BOLETO", "Boleto"]].map(([value, label]) => <label key={value}><input type="checkbox" checked={p.paymentMethods.includes(value)} onChange={(e) => updateProposal({ paymentMethods: e.target.checked ? [...p.paymentMethods, value] : p.paymentMethods.filter((item) => item !== value) })} /><span>{label}</span></label>)}</div></fieldset>
-    <section className="proposal-payment-plan"><div><span>Regra fixa de pagamento</span><h3>50% para começar + 50% antes da entrega final</h3><p>Os valores são calculados automaticamente sobre o total da proposta e não podem ser alterados.</p></div><div className="proposal-payment-plan-steps"><article><span>1 · ENTRADA FIXA</span><strong>{money(Math.floor(totalCents / 2))}</strong><p>50% após o aceite. Somente a compensação desta entrada libera o início do trabalho.</p></article><article><span>2 · SALDO FINAL</span><strong>{money(totalCents - Math.floor(totalCents / 2))}</strong><p>50% após a aprovação e antes da entrega dos arquivos finais.</p></article></div></section>
-  </fieldset></section><aside className="commercial-admin-card proposal-editor-sidebar"><h2>Resumo</h2><strong className="proposal-total">{money(totalCents)}</strong><p>{details.items.length} item(ns) · pagamento fixo em 2 etapas</p><section className="proposal-payment-summary"><span>STATUS DA PROPOSTA</span><strong>{proposalStatusLabel(p.status)}</strong><span>STATUS DA ENTRADA (50%)</span><strong className={`payment-status payment-status-${deposit?.checkout_expired ? "danger" : payment.tone}`}>{p.status === "ACCEPTED" ? deposit?.checkout_expired ? "Cobrança expirada" : payment.label : "Aguardando aceite"}</strong><p>{deposit?.paid_at ? `Pagamento registrado em ${new Date(deposit.paid_at).toLocaleDateString("pt-BR")}.` : p.status === "ACCEPTED" ? deposit?.checkout_expired ? "O checkout expirou. Gere uma nova cobrança antes de reenviar ao cliente." : "Produção bloqueada até a confirmação do pagamento da entrada." : "A entrada será cobrada após o aceite do cliente."}</p></section><ProposalAccessLinkControl link={details.accessLink} loading={props.loading} onChange={props.setAccessLinkActive} onRotate={props.rotateAccessLink} setMessage={props.setMessage} />{editable ? <div className="workflow-form-actions"><button type="button" onClick={() => void props.save()} disabled={props.loading}>Salvar rascunho</button><button className="workflow-primary-action" type="button" onClick={() => void props.publish()} disabled={props.loading}>Publicar versão</button><button type="button" onClick={() => void props.publish(true)} disabled={props.loading}>Publicar e enviar por e-mail</button></div> : <><p>Esta versão está protegida contra sobrescrita.</p><div className="commercial-admin-actions commercial-admin-actions-block"><a href={`/api/admin/proposals/${p.id}/pdf`} target="_blank" rel="noreferrer">Abrir PDF</a>{["SENT", "VIEWED", "REJECTED", "EXPIRED"].includes(p.status) && <button type="button" onClick={() => void props.startRevision()}>Iniciar nova versão</button>}</div></>}{p.status === "ACCEPTED" && <><h3>Cobranças por etapa</h3>{details.milestones.map((milestone, index) => { const url = milestone.checkout_url || (milestone.id ? props.milestoneUrls[milestone.id] : ""); const expired = Boolean(milestone.checkout_expired); const state = expired ? { label: "Cobrança expirada", tone: "danger" } : paymentStatusInfo(milestone.status); return <div className="proposal-admin-milestone" key={milestone.id}><span>{index === 0 ? "1ª etapa · 50%" : "2ª etapa · 50%"}</span><strong>{milestone.label}</strong><b>{money(milestone.amount_cents)}</b><span className={`payment-status payment-status-${state.tone}`}>{state.label}</span>{expired ? <button type="button" disabled={props.loading} onClick={() => void props.createMilestoneCheckout(milestone, true)}>Regenerar cobrança</button> : url ? <><a href={url} target="_blank" rel="noreferrer">Abrir cobrança</a>{milestone.payment_method !== "BOLETO" && <button type="button" disabled={props.loading} onClick={() => void props.createMilestoneCheckout(milestone, true)}>Substituir cobrança</button>}</> : <button type="button" disabled={props.loading} onClick={() => void props.createMilestoneCheckout(milestone)}>Gerar cobrança no Asaas</button>}</div>; })}{details.paymentHistory?.length > 0 && <details className="proposal-payment-history"><summary>Histórico de cobranças ({details.paymentHistory.length})</summary>{details.paymentHistory.map((entry) => <div key={entry.id}><strong>{entry.milestone_label}</strong><span>{entry.reason === "EXPIRED" ? "Checkout expirado" : "Checkout substituído"} · {new Date(entry.replaced_at).toLocaleString("pt-BR")}</span>{entry.checkout_url && <a href={entry.checkout_url} target="_blank" rel="noreferrer">Abrir link anterior</a>}</div>)}</details>}</>}<h3>Versões</h3>{details.versions.map((version) => <p key={version.id}>v{version.version_number} · {new Date(version.created_at).toLocaleDateString("pt-BR")}<br /><small>{version.content_hash.slice(0, 16)}…</small></p>)}</aside><ContentApprovalCard proposalStatus={p.status} project={details.project} depositStatus={deposit?.status} /></div>;
+    <PaymentPlanEditor milestones={details.milestones} totalCents={totalCents} onChange={(milestones) => setDetails((value) => value ? { ...value, milestones } : value)} />
+  </fieldset></section><aside className="commercial-admin-card proposal-editor-sidebar"><h2>Resumo</h2><strong className="proposal-total">{money(totalCents)}</strong><p>{details.items.length} item(ns) · {details.milestones.length} etapa(s) de pagamento</p><section className="proposal-payment-summary"><span>STATUS DA PROPOSTA</span><strong>{proposalStatusLabel(p.status)}</strong><span>STATUS DA ENTRADA</span><strong className={`payment-status payment-status-${deposit?.checkout_expired ? "danger" : payment.tone}`}>{p.status === "ACCEPTED" ? deposit?.checkout_expired ? "Cobrança expirada" : payment.label : "Aguardando aceite"}</strong><p>{deposit?.paid_at ? `Pagamento registrado em ${new Date(deposit.paid_at).toLocaleDateString("pt-BR")}.` : p.status === "ACCEPTED" ? deposit?.checkout_expired ? "O checkout expirou. Gere uma nova cobrança antes de reenviar ao cliente." : "Produção bloqueada até a confirmação do pagamento da entrada." : "A entrada será cobrada após o aceite do cliente."}</p></section><ProposalAccessLinkControl link={details.accessLink} loading={props.loading} onChange={props.setAccessLinkActive} onRotate={props.rotateAccessLink} setMessage={props.setMessage} />{editable ? <div className="workflow-form-actions"><button type="button" onClick={() => void props.save()} disabled={props.loading}>Salvar rascunho</button><button className="workflow-primary-action" type="button" onClick={() => void props.publish()} disabled={props.loading}>Publicar versão</button><button type="button" onClick={() => void props.publish(true)} disabled={props.loading}>Publicar e enviar por e-mail</button></div> : <><p>Esta versão está protegida contra sobrescrita.</p><div className="commercial-admin-actions commercial-admin-actions-block"><a href={`/api/admin/proposals/${p.id}/pdf`} target="_blank" rel="noreferrer">Abrir PDF</a>{["SENT", "VIEWED", "REJECTED", "EXPIRED"].includes(p.status) && <button type="button" onClick={() => void props.startRevision()}>Iniciar nova versão</button>}</div></>}{p.status === "ACCEPTED" && <><h3>Cobranças por etapa</h3>{details.milestones.map((milestone, index) => <MilestoneCheckoutCard key={milestone.id} milestone={milestone} index={index} checkoutUrl={milestone.checkout_url || (milestone.id ? props.milestoneUrls[milestone.id] : "")} methods={p.paymentMethods} loading={props.loading} onGenerate={(method, regenerate, payerDocument) => props.createMilestoneCheckout(milestone, regenerate, method, payerDocument)} onCopied={() => props.setMessage("Link da etapa copiado.")} />)}{details.paymentHistory?.length > 0 && <details className="proposal-payment-history"><summary>Histórico de cobranças ({details.paymentHistory.length})</summary>{details.paymentHistory.map((entry) => <div key={entry.id}><strong>{entry.milestone_label}</strong><span>{entry.reason === "EXPIRED" ? "Checkout expirado" : "Checkout substituído"} · {new Date(entry.replaced_at).toLocaleString("pt-BR")}</span>{entry.checkout_url && <a href={entry.checkout_url} target="_blank" rel="noreferrer">Abrir link anterior</a>}</div>)}</details>}</>}<h3>Versões</h3>{details.versions.map((version) => <p key={version.id}>v{version.version_number} · {new Date(version.created_at).toLocaleDateString("pt-BR")}<br /><small>{version.content_hash.slice(0, 16)}…</small></p>)}</aside><ContentApprovalCard proposalStatus={p.status} project={details.project} depositStatus={deposit?.status} /></div>;
 }
 
 function ProposalAccessLinkControl({ link, loading, onChange, onRotate, setMessage }: { link: ProposalDetails["accessLink"]; loading: boolean; onChange: (active: boolean) => Promise<void>; onRotate: () => Promise<void>; setMessage: (value: string) => void }) {
@@ -330,10 +335,10 @@ function ContentApprovalCard({ proposalStatus, project, depositStatus }: { propo
   return <section className="commercial-admin-card proposal-content-workflow">
     <div className="proposal-content-workflow-header">
       <div><span>Produção</span><h2>Mídias e aprovação do cliente</h2></div>
-      <span className={`payment-status payment-status-${productionReleased ? "paid" : "pending"}`}>{productionReleased ? "PRODUÇÃO LIBERADA" : proposalStatus === "ACCEPTED" ? "AGUARDANDO ENTRADA DE 50%" : "AGUARDANDO ACEITE"}</span>
+      <span className={`payment-status payment-status-${productionReleased ? "paid" : "pending"}`}>{productionReleased ? "PRODUÇÃO LIBERADA" : proposalStatus === "ACCEPTED" ? "AGUARDANDO ENTRADA" : "AGUARDANDO ACEITE"}</span>
     </div>
     {project ? <>
-      {productionReleased ? <><p>A entrada de 50% foi confirmada. O projeto <strong>{project.project_number}</strong> está liberado para produção e envio de mídias.</p><div className="commercial-admin-actions commercial-admin-actions-block"><Link className="workflow-primary-action" href={`/admin/conteudos/${project.id}`}>Enviar mídias e gerar link do cliente</Link><Link href="/admin/conteudos">Ver todos os projetos</Link></div></> : <div className="proposal-production-blocked"><strong>Não iniciar o trabalho ainda</strong><p>O cliente aceitou a proposta, mas a entrada fixa de 50% ainda não foi confirmada. O acesso operacional será liberado automaticamente após a compensação do pagamento.</p></div>}
+      {productionReleased ? <><p>A entrada foi confirmada. O projeto <strong>{project.project_number}</strong> está liberado para produção e envio de mídias.</p><div className="commercial-admin-actions commercial-admin-actions-block"><Link className="workflow-primary-action" href={`/admin/conteudos/${project.id}`}>Enviar mídias e gerar link do cliente</Link><Link href="/admin/conteudos">Ver todos os projetos</Link></div></> : <div className="proposal-production-blocked"><strong>Não iniciar o trabalho ainda</strong><p>O cliente aceitou a proposta, mas a entrada ainda não foi confirmada. O acesso operacional será liberado automaticamente após a compensação do pagamento.</p></div>}
     </> : <>
       <p>Os arquivos de produção não são anexados ao orçamento. Eles ficam no Portal de Conteúdo, protegidos e ligados ao aceite desta proposta.</p>
       <ol className="proposal-content-steps">
@@ -342,19 +347,123 @@ function ContentApprovalCard({ proposalStatus, project, depositStatus }: { propo
         <li><strong>3. Enviar as mídias</strong><span>Imagem, carrossel ou vídeo MP4.</span></li>
         <li><strong>4. Gerar o link de revisão</strong><span>Este é o link privado enviado ao cliente.</span></li>
       </ol>
-      <p className="proposal-content-note">Esta proposta está em <strong>{proposalStatus}</strong>. O upload será liberado aqui assim que o aceite for registrado.</p>
+      <p className="proposal-content-note">Esta proposta está em <strong>{proposalStatus}</strong>. O upload será liberado após o aceite e a confirmação da entrada.</p>
     </>}
   </section>;
 }
 
+function MilestoneCheckoutCard({ milestone, index, checkoutUrl, methods, loading, onGenerate, onCopied }: {
+  milestone: Milestone;
+  index: number;
+  checkoutUrl?: string | null;
+  methods: string[];
+  loading: boolean;
+  onGenerate: (method: string, regenerate: boolean, payerDocument?: string) => Promise<void>;
+  onCopied: () => void;
+}) {
+  const [paymentMethod, setPaymentMethod] = useState("");
+  const [payerDocument, setPayerDocument] = useState("");
+  const method = paymentMethod || milestone.payment_method || methods[0] || "";
+  const paid = milestone.status === "PAID";
+  const expired = Boolean(milestone.checkout_expired);
+  const status = expired ? { label: "Cobrança expirada", tone: "danger" } : paymentStatusInfo(milestone.status);
+  const visibleUrl = !expired && !paid ? checkoutUrl : null;
+  const canReplace = milestone.payment_method !== "BOLETO" || Boolean(milestone.due_date);
+
+  return (
+    <div className="proposal-admin-milestone">
+      <span>{index + 1}ª etapa · {formatPercentage(milestone.percentage_basis_points)}</span>
+      <strong>{milestone.label}</strong>
+      <b>{money(milestone.amount_cents)}</b>
+      {milestone.due_date && <span>Vence em {paymentDateLabel(milestone.due_date)}</span>}
+      <span className={`payment-status payment-status-${status.tone}`}>{status.label}</span>
+      {!paid && !visibleUrl && (
+        <>
+          <label className="workflow-field">
+            <span>Forma de cobrança</span>
+            <select value={method} onChange={(event) => setPaymentMethod(event.target.value)}>
+              {methods.map((value) => <option key={value} value={value}>{({ PIX: "Pix", CREDIT_CARD: "Cartão", BOLETO: "Boleto" } as Record<string, string>)[value] ?? value}</option>)}
+            </select>
+          </label>
+          {(method === "CREDIT_CARD" || milestone.due_date) && (
+            <label className="workflow-field">
+              <span>CPF ou CNPJ do pagador, se necessário</span>
+              <input inputMode="numeric" autoComplete="off" maxLength={18} value={payerDocument} onChange={(event) => setPayerDocument(event.target.value)} />
+            </label>
+          )}
+          <button type="button" disabled={loading || !method} onClick={() => void onGenerate(method, expired, payerDocument)}>
+            {expired ? "Regenerar cobrança" : "Gerar link da etapa"}
+          </button>
+        </>
+      )}
+      {visibleUrl && (
+        <>
+          <a href={visibleUrl} target="_blank" rel="noreferrer">Abrir cobrança</a>
+          <button type="button" onClick={() => { void navigator.clipboard.writeText(visibleUrl).then(onCopied); }}>Copiar link da etapa</button>
+          {canReplace && <button type="button" disabled={loading} onClick={() => void onGenerate(method, true)}>Substituir cobrança</button>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function PaymentPlanEditor({ milestones, totalCents, onChange }: {
+  milestones: Milestone[];
+  totalCents: number;
+  onChange: (milestones: Milestone[]) => void;
+}) {
+  const percentages = milestones.map((item) => item.percentage_basis_points ?? 0);
+  const amounts = paymentStageAmounts(totalCents, percentages);
+  const sum = percentages.reduce((total, points) => total + points, 0);
+
+  function updateStage(index: number, patch: Partial<Milestone>) {
+    onChange(milestones.map((stage, position) => position === index ? { ...stage, ...patch } : stage));
+  }
+
+  function addStage() {
+    onChange([...milestones, {
+      milestone_type: "PROGRESS", label: `Parcela ${milestones.length}`,
+      percentage_basis_points: sum < 10000 ? 10000 - sum : null, amount_cents: 0, due_trigger: null,
+    }]);
+  }
+
+  return (
+    <section className="proposal-payment-plan">
+      <div>
+        <h3>Etapas de pagamento</h3>
+        <p>A primeira etapa libera a produção. Defina um percentual e, se houver data combinada, um vencimento para cada etapa. A soma deve ser 100%.</p>
+      </div>
+      <div className="proposal-payment-plan-steps">
+        {milestones.map((stage, index) => (
+          <article key={stage.id ?? index}>
+            <span>{index === 0 ? "Entrada / início da produção" : `Etapa ${index + 1}`}</span>
+            <div className="workflow-field-grid">
+              <label className="workflow-field"><span>Nome</span><input maxLength={120} value={stage.label} onChange={(e) => updateStage(index, { label: e.target.value })} /></label>
+              <label className="workflow-field"><span>Percentual (%)</span><input type="number" min="0.01" max="100" step="0.01" value={stage.percentage_basis_points == null ? "" : stage.percentage_basis_points / 100} onChange={(e) => updateStage(index, { percentage_basis_points: e.target.value === "" ? null : Math.round(Number(e.target.value) * 100) })} /></label>
+              <label className="workflow-field"><span>Vencimento</span><input type="date" value={stage.due_date ?? ""} onChange={(e) => updateStage(index, { due_date: e.target.value || null })} /></label>
+              <label className="workflow-field"><span>Condição (opcional)</span><input maxLength={250} value={stage.due_trigger ?? ""} onChange={(e) => updateStage(index, { due_trigger: e.target.value || null })} /></label>
+            </div>
+            <strong>{money(amounts[index])}</strong>
+            {index > 0 && <button type="button" onClick={() => onChange(milestones.filter((_, position) => position !== index))}>Remover etapa</button>}
+          </article>
+        ))}
+      </div>
+      <div className="commercial-admin-actions">
+        <button type="button" disabled={milestones.length >= MAX_PAYMENT_STAGES} onClick={addStage}>Adicionar etapa</button>
+        <button type="button" onClick={() => onChange(defaultPaymentPlan.map((stage) => ({
+          milestone_type: stage.type, label: stage.label, percentage_basis_points: stage.percentageBasisPoints ?? null,
+          amount_cents: stage.amountCents, due_trigger: stage.dueTrigger ?? null,
+        })))}>Usar modelo 50/50</button>
+      </div>
+      <p role="status">Total distribuído: {formatPercentage(sum)}{sum !== 10000 && " · Ajuste para 100% antes de salvar."}</p>
+    </section>
+  );
+}
+
 function money(cents: number) { return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100); }
 
-function fixedPaymentMilestones(totalCents: number) {
-  const depositCents = Math.floor(totalCents / 2);
-  return [
-    { type: "DEPOSIT", label: "Entrada de 50% para iniciar o projeto", percentageBasisPoints: 5000, amountCents: depositCents, dueTrigger: "Após o aceite da proposta" },
-    { type: "BALANCE", label: "Saldo final de 50%", percentageBasisPoints: 5000, amountCents: totalCents - depositCents, dueTrigger: "Após a aprovação, antes da entrega final" },
-  ];
+function formatPercentage(points: number | null) {
+  return points == null ? "—" : new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 2 }).format(points / 10000);
 }
 
 function proposalStatusLabel(status: string) {

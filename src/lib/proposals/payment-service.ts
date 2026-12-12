@@ -1,4 +1,5 @@
 import { getEnvValue, getRequiredEnvValue } from "@/lib/cloudflare-runtime";
+import { AsaasApiError } from "@/lib/payments/asaas/client";
 import { buildAsaasCheckoutUrl, cancelAsaasCheckout, createAsaasCheckout } from "@/lib/payments/asaas/checkouts";
 import { createAsaasPaymentLink } from "@/lib/payments/asaas/payment-links";
 import { findOrCreateAsaasCustomer } from "@/lib/payments/asaas/customers";
@@ -13,24 +14,47 @@ import {
 } from "@/lib/proposals/payment-status";
 import {
   attachOrderToMilestone,
+  claimProposalMilestoneCheckout,
   getProposalMilestone,
+  releaseProposalMilestoneCheckout,
   replaceOrderOnMilestone,
 } from "@/lib/proposals/repository";
 import type { ProposalSnapshot } from "@/lib/proposals/types";
 import { normalizeInstallmentCount, quoteProposalCardPayment } from "@/lib/proposals/card-installments";
 
-export async function createProposalMilestoneCheckout(input: {
+type CheckoutInput = {
   milestoneId: string;
   paymentMethod: CheckoutPaymentMethod;
   snapshot: ProposalSnapshot;
   forceNew?: boolean;
   installmentCount?: number;
   customerCpfCnpj?: string;
-}) {
+};
+
+export async function createProposalMilestoneCheckout(input: CheckoutInput) {
   const milestone = await getProposalMilestone(input.milestoneId);
-  if (!milestone || milestone.proposal_id !== input.snapshot.proposal.id) {
+  if (!milestone || milestone.proposal_id !== input.snapshot.proposal.id
+    || !input.snapshot.milestones.some((stage) => stage.id === milestone.id && stage.amount_cents === milestone.amount_cents)) {
     throw new Error("Etapa de pagamento não encontrada.");
   }
+  await claimProposalMilestoneCheckout(milestone.id);
+  let uncertain = false;
+  try {
+    const result = await buildMilestoneCheckout(input, () => { uncertain = true; }, () => { uncertain = false; });
+    uncertain = false;
+    return result;
+  } finally {
+    if (!uncertain) {
+      await releaseProposalMilestoneCheckout(milestone.id).catch((error) => {
+        console.error("Failed to release proposal payment claim", { milestoneId: milestone.id, error });
+      });
+    }
+  }
+}
+
+async function buildMilestoneCheckout(input: CheckoutInput, markUncertain: () => void, markResolved: () => void) {
+  const milestone = await getProposalMilestone(input.milestoneId);
+  if (!milestone) throw new Error("Etapa de pagamento não encontrada.");
   if (milestone.amount_cents <= 0) {
     throw new Error("A etapa de pagamento precisa ter valor maior que zero.");
   }
@@ -56,6 +80,12 @@ export async function createProposalMilestoneCheckout(input: {
         replaced: false,
       };
   }
+  if (existingOrder && !input.forceNew && !existingExpired && existingOrder.checkoutUrl) {
+    throw new Error("Já existe uma cobrança ativa para esta etapa. Use o link existente.");
+  }
+  if (existingOrder && input.forceNew && !existingExpired && input.paymentMethod === "BOLETO" && !existingOrder.asaasPaymentId) {
+    throw new Error("Use a cobrança de boleto existente para evitar duplicidade.");
+  }
 
   const installmentCount = input.paymentMethod === "CREDIT_CARD"
     ? normalizeInstallmentCount(input.installmentCount ?? readInstallmentCount(existingOrder?.notes) ?? 1)
@@ -71,7 +101,7 @@ export async function createProposalMilestoneCheckout(input: {
     ? await quoteProposalCardPayment(baseAmount, installmentCount)
     : null;
   let canceledExistingCheckout = false;
-  if (existingOrder && input.forceNew && !existingExpired && input.paymentMethod !== "BOLETO") {
+  if (existingOrder && input.forceNew && !existingExpired && (existingOrder.asaasPaymentId || input.paymentMethod !== "BOLETO")) {
     if (existingOrder.asaasPaymentId) {
       await deleteAsaasPayment(existingOrder.asaasPaymentId);
     } else if (existingOrder.asaasCheckoutId) {
@@ -124,6 +154,7 @@ export async function createProposalMilestoneCheckout(input: {
       proposalNumber: proposal.proposal_number,
       milestoneId: milestone.id,
       milestoneLabel: milestone.label,
+      dueDate: milestone.due_date ?? null,
       address: optionalText(briefing.address),
       addressNumber: optionalText(briefing.address_number),
       complement: optionalText(briefing.address_complement),
@@ -139,44 +170,59 @@ export async function createProposalMilestoneCheckout(input: {
   if (!order) throw new Error("Falha ao criar o pedido da proposta.");
 
   let checkout;
+  let requestStarted = false;
+  const useInvoice = Boolean(milestone.due_date) || Boolean(cardQuote);
   try {
-    checkout = input.paymentMethod === "BOLETO"
-      ? await createAsaasPaymentLink({
-      name: `FIRMANT - ${milestone.label}`.slice(0, 100),
-      description: buildDescription(input.snapshot, milestone.label),
-      value: amount,
-      billingType: "BOLETO",
-      chargeType: "DETACHED",
-      dueDateLimitDays: 3,
-      externalReference,
-      notificationEnabled: false,
-    })
-    : input.paymentMethod === "CREDIT_CARD" && cardQuote
-      ? await createCardInvoice({
-        snapshot: input.snapshot,
-        milestoneLabel: milestone.label,
-        orderId,
+    const customer = useInvoice ? await findOrCreateAsaasCustomer({
+      name: proposal.client_name,
+      email: proposal.client_email,
+      mobilePhone: optionalDigits(briefing.whatsapp),
+      cpfCnpj: customerCpfCnpj,
+      externalReference: `firmant:proposal-client:${proposal.client_email.toLowerCase()}`,
+    }) : null;
+    const checkoutPayload = !useInvoice && input.paymentMethod !== "BOLETO"
+      ? await buildCheckoutPayload({ snapshot: input.snapshot, milestoneLabel: milestone.label, orderId, externalReference, amount, paymentMethod: input.paymentMethod })
+      : null;
+    markUncertain();
+    requestStarted = true;
+    checkout = customer
+      ? await createAsaasDirectPayment({
+        customer: customer.id,
+        billingType: input.paymentMethod,
+        value: !cardQuote || cardQuote.installmentCount === 1 ? amount : undefined,
+        dueDate: milestone.due_date ?? addDaysAsDateString(3),
+        description: buildDescription(input.snapshot, milestone.label),
         externalReference,
-        quote: cardQuote,
-        briefing,
-        customerCpfCnpj,
+        installmentCount: cardQuote && cardQuote.installmentCount > 1 ? cardQuote.installmentCount : undefined,
+        installmentValue: cardQuote && cardQuote.installmentCount > 1 ? cardQuote.installmentValue : undefined,
       })
-        : await createAsaasCheckout(await buildCheckoutPayload({
-          snapshot: input.snapshot,
-          milestoneLabel: milestone.label,
-          orderId,
+      : checkoutPayload
+        ? await createAsaasCheckout(checkoutPayload)
+        : await createAsaasPaymentLink({
+          name: `FIRMANT - ${milestone.label}`.slice(0, 100),
+          description: buildDescription(input.snapshot, milestone.label),
+          value: amount,
+          billingType: "BOLETO",
+          chargeType: "DETACHED",
+          dueDateLimitDays: 3,
           externalReference,
-          amount,
-          paymentMethod: input.paymentMethod,
-        }));
+          notificationEnabled: false,
+        });
   } catch (error) {
-    await updateOrder(orderId, { status: "FAILED" });
+    if (!requestStarted || (error instanceof AsaasApiError && [400, 401, 403, 404, 422, 429].includes(error.status))) {
+      markResolved();
+      await updateOrder(orderId, { status: "FAILED" });
+    }
     throw error;
   }
   let checkoutUrl: string;
-  if ("url" in checkout) {
+  if (useInvoice) {
+    if (!("invoiceUrl" in checkout) || !checkout.invoiceUrl) throw new Error("O Asaas não retornou o link da fatura. Confira a cobrança antes de tentar novamente.");
+    checkoutUrl = checkout.invoiceUrl;
+  } else if ("url" in checkout) {
     checkoutUrl = checkout.url;
-  } else if ("invoiceUrl" in checkout && checkout.invoiceUrl) {
+  } else if ("invoiceUrl" in checkout) {
+    if (!checkout.invoiceUrl) throw new Error("O Asaas não retornou o link da fatura. Confira a cobrança antes de tentar novamente.");
     checkoutUrl = checkout.invoiceUrl;
   } else if (checkout.id) {
     checkoutUrl = await buildAsaasCheckoutUrl(checkout.id);
@@ -186,8 +232,8 @@ export async function createProposalMilestoneCheckout(input: {
 
   await updateOrder(orderId, {
     status: "CHECKOUT_CREATED",
-    asaasCheckoutId: "invoiceUrl" in checkout ? null : checkout.id,
-    asaasPaymentId: "invoiceUrl" in checkout ? checkout.id : null,
+    asaasCheckoutId: useInvoice ? null : checkout.id,
+    asaasPaymentId: useInvoice ? checkout.id : null,
     checkoutUrl,
   });
   if (existingOrder) {
@@ -218,44 +264,6 @@ export async function createProposalMilestoneCheckout(input: {
     reused: false,
     replaced: Boolean(existingOrder),
   };
-}
-
-async function createCardInvoice(input: {
-  snapshot: ProposalSnapshot;
-  milestoneLabel: string;
-  orderId: string;
-  externalReference: string;
-  quote: Awaited<ReturnType<typeof quoteProposalCardPayment>>;
-  briefing: Record<string, unknown>;
-  customerCpfCnpj?: string;
-}) {
-  const proposal = input.snapshot.proposal;
-  const cpfCnpj = input.customerCpfCnpj;
-  if (!cpfCnpj) {
-    throw new Error("Informe o CPF ou CNPJ do cliente no briefing para gerar o parcelamento.");
-  }
-  const customer = await findOrCreateAsaasCustomer({
-    name: proposal.client_name,
-    email: proposal.client_email,
-    mobilePhone: optionalDigits(input.briefing.whatsapp),
-    cpfCnpj,
-    externalReference: `firmant:proposal-client:${proposal.client_email.toLowerCase()}`,
-  });
-  const count = input.quote.installmentCount;
-  const payment = await createAsaasDirectPayment({
-    customer: customer.id,
-    billingType: "CREDIT_CARD",
-    value: count === 1 ? input.quote.totalValue : undefined,
-    dueDate: addDaysAsDateString(3),
-    description: buildDescription(input.snapshot, input.milestoneLabel),
-    externalReference: input.externalReference,
-    installmentCount: count > 1 ? count : undefined,
-    installmentValue: count > 1 ? input.quote.installmentValue : undefined,
-  });
-  if (!payment.id || !payment.invoiceUrl) {
-    throw new Error("O Asaas não retornou o link seguro do parcelamento.");
-  }
-  return payment;
 }
 
 async function buildCheckoutPayload(input: {

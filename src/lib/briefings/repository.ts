@@ -155,7 +155,7 @@ export async function getBriefingDetailsById(id: string) {
               pr.id AS project_id, pr.status AS project_status,
               (SELECT m.status FROM proposal_payment_milestones m
                WHERE m.proposal_id = p.id
-               ORDER BY (m.milestone_type = 'DEPOSIT') DESC, m.position LIMIT 1) AS deposit_status
+               ORDER BY m.position LIMIT 1) AS deposit_status
        FROM proposals p LEFT JOIN projects pr ON pr.proposal_id = p.id
        WHERE p.briefing_id = ? ORDER BY p.created_at DESC LIMIT 1`,
       [id],

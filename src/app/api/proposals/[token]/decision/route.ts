@@ -52,7 +52,7 @@ export async function POST(request: Request, context: RouteContext) {
       paymentMethod,
       snapshot: publicProposal.snapshot,
       installmentCount: paymentMethod === "CREDIT_CARD" && requestedInstallments != null ? Number(requestedInstallments) : undefined,
-      customerCpfCnpj: paymentMethod === "CREDIT_CARD" ? String(body?.payerDocument ?? "") : undefined,
+      customerCpfCnpj: typeof body?.payerDocument === "string" ? body.payerDocument : undefined,
     });
     return Response.json({ decision: "ACCEPTED", project: accepted.project, payment });
   } catch (error) {

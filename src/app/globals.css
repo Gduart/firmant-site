@@ -617,7 +617,11 @@ input:focus, textarea:focus, select:focus {
   font-family: var(--font-body);
   font-size: 1.05rem;
   line-height: 1.9;
-  color: var(--text-secondary);
+  color: var(--text-primary);
+}
+
+.blog-article-content li::marker {
+  color: var(--accent-gold);
 }
 
 .blog-article-content ul,
@@ -625,6 +629,25 @@ input:focus, textarea:focus, select:focus {
   display: grid;
   gap: 12px;
   padding-left: 22px;
+}
+
+.blog-article-content strong {
+  color: var(--accent-gold);
+  font-weight: 700;
+}
+
+.blog-article-content a {
+  color: var(--accent-gold);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.blog-article-content ul {
+  list-style: disc;
+}
+
+.blog-article-content ol {
+  list-style: decimal;
 }
 
 .blog-article-content hr {
@@ -678,7 +701,7 @@ input:focus, textarea:focus, select:focus {
 }
 
 .blog-article-table td {
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-size: 0.98rem;
   line-height: 1.65;
 }
@@ -959,6 +982,35 @@ input:focus, textarea:focus, select:focus {
 
 .blog-admin-field textarea {
   resize: vertical;
+}
+
+.blog-admin-content-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.blog-admin-content-tabs button {
+  border: 1px solid var(--border-primary);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.blog-admin-content-tabs button[aria-pressed="true"] {
+  border-color: var(--accent-gold);
+  color: var(--accent-gold);
+}
+
+.blog-admin-content-preview {
+  max-height: 520px;
+  overflow-y: auto;
+  border: 1px solid var(--border-primary);
+  border-radius: 12px;
+  padding: 20px;
 }
 
 .blog-admin-two-cols {

@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { BlogContent } from "@/components/blog/BlogContent";
 import {
   normalizeSlug,
   normalizeTagsInput,
@@ -77,6 +78,7 @@ export function BlogAdminClient() {
   const [isUploadingCover, setIsUploadingCover] = useState(false);
   const [isSlugEdited, setIsSlugEdited] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isPreviewingContent, setIsPreviewingContent] = useState(false);
 
   const previewTags = useMemo(
     () => normalizeTagsInput(form.tags),
@@ -475,19 +477,48 @@ export function BlogAdminClient() {
               />
             </Field>
 
-            <Field label="Conteúdo">
-              <textarea
-                value={form.content}
-                onChange={(event) => updateField("content", event.target.value)}
-                rows={16}
-                placeholder={"Use parágrafos separados por linha em branco.\n\n## Subtítulo\n\n- Item de lista"}
-              />
+            {/* div em vez de Field: um <label> repassaria cliques da prévia aos botões. */}
+            <div className="blog-admin-field">
+              <span>Conteúdo</span>
+              <div className="blog-admin-content-tabs">
+                <button
+                  type="button"
+                  aria-pressed={!isPreviewingContent}
+                  onClick={() => setIsPreviewingContent(false)}
+                >
+                  Escrever
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={isPreviewingContent}
+                  onClick={() => setIsPreviewingContent(true)}
+                >
+                  Visualizar
+                </button>
+              </div>
+              {isPreviewingContent ? (
+                <div className="blog-admin-content-preview">
+                  {form.content.trim()
+                    ? <BlogContent content={form.content} />
+                    : <p>Nada para visualizar ainda.</p>}
+                </div>
+              ) : (
+                <textarea
+                  aria-label="Conteúdo"
+                  value={form.content}
+                  onChange={(event) => updateField("content", event.target.value)}
+                  rows={16}
+                  placeholder={"Cole ou escreva o texto em Markdown.\n\n## Subtítulo\n\n- Item de lista"}
+                />
+              )}
               <small className="blog-admin-help">
-                Formatação disponível: ## seção, ### subtítulo, - lista,
-                1. lista numerada, &gt; citação, --- separador e tabelas no
-                padrão Markdown. Separe cada bloco com uma linha em branco.
+                Cole o texto em Markdown e confira em &quot;Visualizar&quot;.
+                Formatação disponível: ## seção, ### subtítulo, **negrito**,
+                *itálico*, [texto](https://endereco), - lista, 1. lista numerada,
+                &gt; citação, --- separador e tabelas. Separe os parágrafos com
+                uma linha em branco.
               </small>
-            </Field>
+            </div>
 
             <div className="blog-admin-two-cols">
               <Field label="Autor">

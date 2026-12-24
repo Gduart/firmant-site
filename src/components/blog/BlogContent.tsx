@@ -1,87 +1,66 @@
-export function BlogContent({ content }: { content: string }) {
-  const blocks = content
-    .split(/\n{2,}/)
-    .map((block) => block.trim())
-    .filter(Boolean);
+import { Fragment } from "react";
 
+import { parseBlocks, parseInline, type Block, type Inline } from "@/lib/blog/blog-markdown";
+
+export function BlogContent({ content }: { content: string }) {
   return (
     <div className="blog-article-content">
-      {blocks.map((block, index) => renderBlock(block, index))}
+      {parseBlocks(content).map((block, index) => renderBlock(block, index))}
     </div>
   );
 }
 
-function renderBlock(block: string, index: number) {
-  const lines = block
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  if (block.startsWith("### ")) {
-    return <h3 key={index}>{block.replace(/^###\s+/, "")}</h3>;
+function renderBlock(block: Block, index: number) {
+  switch (block.type) {
+    case "heading": {
+      const Heading = block.level === 2 ? "h2" : "h3";
+      return <Heading key={index}>{renderText(block.text)}</Heading>;
+    }
+    case "hr":
+      return <hr key={index} />;
+    case "quote":
+      return (
+        <blockquote key={index}>
+          <p>{renderText(block.text)}</p>
+        </blockquote>
+      );
+    case "ul":
+      return <ul key={index}>{renderItems(block.items)}</ul>;
+    case "ol":
+      return <ol key={index} start={block.start}>{renderItems(block.items)}</ol>;
+    case "table":
+      return renderTable(block.headers, block.rows, index);
+    default:
+      return <p key={index}>{renderText(block.text)}</p>;
   }
-
-  if (block.startsWith("## ")) {
-    return <h2 key={index}>{block.replace(/^##\s+/, "")}</h2>;
-  }
-
-  if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(block)) {
-    return <hr key={index} />;
-  }
-
-  if (isTable(lines)) {
-    return renderTable(lines, index);
-  }
-
-  if (lines.every((line) => line.startsWith("> "))) {
-    return (
-      <blockquote key={index}>
-        <p>{lines.map((line) => line.replace(/^>\s+/, "")).join(" ")}</p>
-      </blockquote>
-    );
-  }
-
-  if (lines.every((line) => /^-\s+/.test(line))) {
-    const items = lines.map((line) => line.replace(/^-\s+/, ""));
-
-    return (
-      <ul key={index}>
-        {items.map((item, itemIndex) => (
-          <li key={`${index}-${itemIndex}`}>{item}</li>
-        ))}
-      </ul>
-    );
-  }
-
-  if (lines.every((line) => /^\d+\.\s+/.test(line))) {
-    const items = lines.map((line) => line.replace(/^\d+\.\s+/, ""));
-
-    return (
-      <ol key={index}>
-        {items.map((item, itemIndex) => (
-          <li key={`${index}-${itemIndex}`}>{item}</li>
-        ))}
-      </ol>
-    );
-  }
-
-  return <p key={index}>{block}</p>;
 }
 
-function isTable(lines: string[]) {
-  if (lines.length < 2 || !lines.every((line) => line.startsWith("|") && line.endsWith("|"))) {
-    return false;
-  }
-
-  const separatorCells = parseTableRow(lines[1]);
-  return separatorCells.length > 0
-    && separatorCells.every((cell) => /^:?-{3,}:?$/.test(cell));
+function renderItems(items: string[]) {
+  return items.map((item, index) => <li key={index}>{renderText(item)}</li>);
 }
 
-function renderTable(lines: string[], index: number) {
-  const headers = parseTableRow(lines[0]);
-  const rows = lines.slice(2).map(parseTableRow);
+function renderText(value: string) {
+  return renderInline(parseInline(value));
+}
 
+function renderInline(nodes: Inline[]): React.ReactNode {
+  return nodes.map((node, index) => {
+    switch (node.type) {
+      case "strong":
+        return <strong key={index}>{renderInline(node.children)}</strong>;
+      case "em":
+        return <em key={index}>{renderInline(node.children)}</em>;
+      case "code":
+        return <code key={index}>{node.value}</code>;
+      case "link":
+        return <a key={index} href={node.href}>{renderInline(node.children)}</a>;
+      default:
+        return <Fragment key={index}>{node.value}</Fragment>;
+    }
+  });
+}
+
+function renderTable(headers: string[], rows: string[][], index: number) {
   return (
     <div
       className="blog-article-table"
@@ -94,17 +73,17 @@ function renderTable(lines: string[], index: number) {
         <thead>
           <tr>
             {headers.map((header, columnIndex) => (
-              <th key={`${index}-header-${columnIndex}`} scope="col">
-                {header}
+              <th key={columnIndex} scope="col">
+                {renderText(header)}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
           {rows.map((row, rowIndex) => (
-            <tr key={`${index}-row-${rowIndex}`}>
+            <tr key={rowIndex}>
               {row.map((cell, columnIndex) => (
-                <td key={`${index}-${rowIndex}-${columnIndex}`}>{cell}</td>
+                <td key={columnIndex}>{renderText(cell)}</td>
               ))}
             </tr>
           ))}
@@ -112,11 +91,4 @@ function renderTable(lines: string[], index: number) {
       </table>
     </div>
   );
-}
-
-function parseTableRow(line: string) {
-  return line
-    .slice(1, -1)
-    .split("|")
-    .map((cell) => cell.trim());
 }
